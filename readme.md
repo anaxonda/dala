@@ -81,7 +81,7 @@ Headless browser support lets the Dala server control Chrome/Chromium in the bac
 | --- | --- |
 | Articles and blogs | EPUB/PDF, images, captions, cleanup, date-range discovery, Internet Archive fallback |
 | Hacker News | Nested comments with parent/sibling/thread navigation |
-| Reddit | Posts, linked article extraction, nested comments, comment images |
+| Reddit | Posts, linked article extraction, nested comments, comment images (log in to Reddit in your browser; see [Reddit](#reddit)) |
 | Substack | Posts, images, comments, custom domains |
 | WordPress | WordPress-specific post and comment extraction |
 | Forums | Multi-page threads, logged-in images/attachments, quote-link rewriting |
@@ -95,7 +95,7 @@ Headless browser support lets the Dala server control Chrome/Chromium in the bac
 | PDF | Document and e-reader presets through headless browser rendering |
 | Bundles | Multiple pages combined into one anthology-style file |
 | Images | Compact, Balanced, or Full presets; optional grayscale conversion |
-| Translation | LLM or Google Translate; underneath, side-by-side inspired by [Bitextual](https://github.com/wydengyre/bitextual), EPUB footnote, or replace modes |
+| Translation | LLM, Google Translate, or LLM with Google Translate fallback; underneath, side-by-side inspired by [Bitextual](https://github.com/wydengyre/bitextual), EPUB footnote, or replace modes |
 | Summaries | Optional LLM-generated summaries for long articles, discussions, forums, and transcripts |
 
 ### Reading PDF sources
@@ -217,6 +217,10 @@ Dala can process pages that are already readable in your browser, including page
 - Enable **Force Forum Driver** if forum auto-detection misses the thread.
 - Use **Forum Pages** or **Max Pages** for long threads.
 
+### Reddit
+
+Reddit blocks logged-out automated access, so the Dala server usually cannot read threads by itself. Stay logged in to Reddit in the browser where the extension runs. When the server is blocked, the extension reads the thread data in the background with your browser session and sends it to the server; no Reddit tab needs to be open. If that fails, the extension falls back to an open tab for the thread, on old, new, or www Reddit. CLI-only Reddit downloads may fail while Reddit blocks unauthenticated requests.
+
 ### Difficult article pages
 
 The simplest workflow is normal browser capture: open the article until it is readable in your everyday browser, then click the Dala extension. If you use a browser extension to make pages readable, install it in the same browser where you run Dala.
@@ -238,11 +242,11 @@ Only load extensions you trust, and only when running a local server you control
 
 </details>
 
-When a site serves an interactive bot challenge, Dala defaults to archive fallback. If **Open challenged pages in my browser** is enabled for a bundle, the extension checks existing tabs first and opens a new tab only if none matches. Resolve the challenge in that tab; Dala checks every three seconds for a readable capture for up to two minutes. An accepted capture gets a separate conversion deadline. Other sources continue processing, and unresolved or failed sources are skipped. Single-page downloads ask you to run Dala again from the readable tab. The server API can adjust verification time with `browser_recovery_timeout_seconds` (0–600; default 120, 0 skips recovery).
+When a site serves an interactive bot challenge, Dala defaults to archive fallback. If **Open blocked pages in browser** is enabled, pages that return HTTP 401/403 or a challenge also wait for a browser capture after the archive fallback fails. For a bundle, the extension checks existing tabs first and opens a new tab only if none matches. Resolve the challenge in that tab; Dala checks every three seconds for a readable capture for up to two minutes. An accepted capture gets a separate conversion deadline. Other sources continue processing, and unresolved or failed sources are skipped. Single-page downloads ask you to run Dala again from the readable tab. The server API can adjust verification time with `browser_recovery_timeout_seconds` (0–600; default 120, 0 skips recovery).
 
 Images are matched using captured URL aliases and explicit page relationships, including responsive/lazy-load candidates and links from previews to full-size display copies. This works across publishers without hostname or filename rules. Existing captures are reused before network recovery, captions and figure links are retained, and redundant display copies are removed only when their content has been preserved. Distinct image query parameters remain distinct. If recovery is exhausted, the export retains an unavailable-image marker, caption, and source link; image warnings appear in the existing status area and logs without additional toast notifications.
 
-The popup status area shows saved and skipped counts, the active stage and site, and elapsed time. **Finish available** builds a bundle from completed articles and stops unfinished work. **Retry skipped** reuses completed articles and retries the remaining sources. Browser queueing does not consume article processing slots. Browser image capture and cleanup have bounded waits; each source conversion has a 180-second overall deadline, configurable through `source_timeout_seconds` in the API or `--source-timeout-seconds` in the CLI.
+The popup status area shows saved and skipped counts, the active stage and site, and elapsed time. **Finish available** builds a bundle from completed articles and stops unfinished work. **Retry skipped** reuses completed articles and retries the remaining sources. If translation fails, **Export without translation** downloads the saved articles untranslated. The popup shows a banner while translation is on. Browser queueing does not consume article processing slots. Browser image capture and cleanup have bounded waits; each source conversion has a 180-second overall deadline, configurable through `source_timeout_seconds` in the API or `--source-timeout-seconds` in the CLI.
 
 Completed articles and job metadata are checkpointed under `~/.local/state/dala/jobs` (override with `DALA_JOB_STATE_DIR`). After a server restart, interrupted jobs can be retried from these checkpoints. Browser cookies, captured page HTML, and API keys are not stored in job metadata; retries after restart may need a fresh browser capture or credentials from the environment. Extracted article content and images are stored privately until the job retention period expires (two hours by default). This does not change localhost binding or the existing CORS policy.
 
@@ -250,9 +254,9 @@ Completed articles and job metadata are checkpointed under `~/.local/state/dala/
 
 The extension has a compact popup for common choices and an Options page for server, diagnostics, and advanced behavior.
 
-The Queue tab uses tightly spaced rows with a compact page title and URL for each item. Select individual rows or use **All**, then **Delete selected** to remove a batch; each row also has a remove button. Titles are saved when adding current/selected/all tabs or using queue shortcuts/context menus. Older and pasted URLs use an open tab’s title when available, otherwise a readable URL label. **Paste or edit URLs** opens the automatic-saving raw URL editor; editing retained URLs preserves their saved title and timestamp. Queue selection only controls deletion; **Download Bundle** includes every remaining item.
+The Queue tab uses tightly spaced rows with a compact page title and URL for each item. Select individual rows or use **All**, then **Delete selected** to remove a batch; each row also has a remove button. Titles are saved when adding current/selected/all tabs or using queue shortcuts/context menus. When a right-clicked link has generic text such as “33 comments” on Hacker News or Reddit listings, Dala uses the listed item’s headline instead. Older and pasted URLs use an open tab’s title when available, otherwise a readable URL label. **Paste or edit URLs** opens the automatic-saving raw URL editor; editing retained URLs preserves their saved title and timestamp. Queue selection only controls deletion; **Download Bundle** includes every remaining item.
 
-Right-click a page or link for **Add to Dala Queue**, **Add selected tabs to Dala Queue**, or **Download with Dala** (the browser may group these under Dala). These actions also appear over selected text, images, media, and editable fields. A link targets its destination; other contexts use the current page. Menu entries are restored when the browser or extension background starts.
+Right-click a page or link for **Add to Dala Queue**, **Add selected tabs to Dala Queue**, or **Download with Dala** (the browser may group these under Dala). These actions also appear over selected text, images, media, and editable fields. A link targets its destination; other contexts use the current page. In Firefox, the same actions appear when you right-click a tab in the tab strip and apply to that tab. Chrome does not offer tab-strip menus to extensions. Menu entries are restored when the browser or extension background starts.
 
 <details>
 <summary>Extension options reference</summary>
@@ -267,7 +271,7 @@ Right-click a page or link for **Add to Dala Queue**, **Add selected tabs to Dal
 | **Grayscale Images** | Converts images to grayscale. | Monochrome e-ink readers. |
 | **Archive.org** | Forces Wayback Machine lookup. | Dead links or broken live pages. |
 | **AI Summary** | Adds a 3-5 paragraph summary. | Long articles or transcripts; requires an API key. |
-| **Translation** | Translates article text with LLM or Google Translate. | Bilingual reading or translated-only output. |
+| **Translation** | Translates article text with an LLM, Google Translate, or an LLM with Google Translate fallback. | Bilingual reading or translated-only output. |
 | **Video Thumbnails** | Embeds periodic YouTube thumbnails. | Visual context for transcripts. |
 | **Use Site Cookies** | Sends browser cookies to the backend. Defaults on only for local server URLs. | Forums, protected images, authenticated pages. |
 | **Headless Browser Fallback** | Lets the server retry failed extraction in a background Chromium-compatible browser. | JavaScript-heavy, blocked, or difficult pages. |
@@ -376,7 +380,7 @@ uv run dala --translate es --test-translation-provider "Hello world"
 | `--api-key KEY` | API key override. Prefer `.env` or shell secrets for normal use. |
 | `--summary` | Generate an AI summary. |
 | `--translate LANG` | Translate text to a target language. |
-| `--translation-provider llm\|google` | Choose translation provider. |
+| `--translation-provider llm\|llm-google\|google` | Choose translation provider. `llm-google` falls back to Google Translate when the LLM fails. |
 | `--translation-source LANG` | Source language; default `auto`. |
 | `--translation-display underneath\|side-by-side\|popup-footnote\|replace` | Translation layout. Popup footnotes are EPUB-only. |
 | `--translation-scope article\|article-captions\|all-readable` | Translate article only, article plus captions, or all readable text including comments/forums. |
@@ -745,6 +749,7 @@ Avoid `uv tool install` and `uv pip` on Termux if they fail with `Unknown operat
 - Confirm the API key is present in `.env`, the extension settings, or the shell.
 - Run `uv run dala --translate es --test-translation-provider "Hello world"`.
 - For Google Translate, confirm `deep-translator` is installed through the normal project dependencies.
+- LLM rate limits (HTTP 429) wait for the provider's cooldown up to two minutes. Use `--translation-provider llm-google` to continue with Google Translate after LLM failures.
 
 ## Architecture
 
@@ -778,9 +783,8 @@ Expected GitHub release assets:
 
 ```text
 dala-chrome-vEXTENSION_VERSION.zip
-dala-firefox-vEXTENSION_VERSION-signed.xpi
+dala-firefox-vEXTENSION_VERSION.xpi  # AMO-signed
 dala-installers-vPYTHON_PACKAGE_VERSION.zip
-dala-PYTHON_PACKAGE_VERSION-py3-none-any.whl  # optional convenience artifact
 ```
 
 If only the Python package/installers changed, extension assets may keep the previous extension version. State that explicitly in the release notes.

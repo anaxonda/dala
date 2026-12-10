@@ -11,6 +11,8 @@
         <div id="server-status" title="Checking Server..." class="status-dot pending"></div>
     </div>
 
+    <div id="translation-indicator" class="translation-indicator" role="status" hidden></div>
+
     <!-- TAB 1: SINGLE -->
     <div id="view-single" class="tab-content active">
         <div class="input-group">
@@ -142,8 +144,9 @@
                 <datalist id="translation-language-list"></datalist>
                 <div class="input-group">
                     <label>Provider</label>
-                    <select id="opt-translation-provider" title="Choose LLM translation or Google Translate.">
+                    <select id="opt-translation-provider" title="Choose how Dala translates text.">
                         <option value="llm">LLM</option>
+                        <option value="llm-google">LLM with Google Translate fallback</option>
                         <option value="google">Google Translate</option>
                     </select>
                 </div>
@@ -179,7 +182,7 @@
 
     <div class="cookie-opt">
         <label title="Send cookies for the current site to a trusted Dala server so protected images and attachments can be fetched."><input type="checkbox" id="opt-cookies"> Use site cookies (default for local server)</label>
-        <label title="When server-side browser fetch hits a challenge, open the original page in your browser instead of only using archive fallback."><input type="checkbox" id="opt-open-challenge-user-browser"> Open challenged pages in browser</label>
+        <label title="Open pages that remain blocked after automatic recovery, or that need browser verification."><input type="checkbox" id="opt-open-challenge-user-browser"> Open blocked pages in browser</label>
     </div>
 
     <div class="cancel-row">
@@ -190,6 +193,7 @@
     <div class="cancel-row">
         <button id="btn-finish-available" class="small-btn" hidden title="Build the bundle from completed articles and skip unfinished sources.">Finish available</button>
         <button id="btn-retry-saved" class="small-btn" hidden title="Retry unfinished sources while reusing saved articles.">Retry skipped</button>
+        <button id="btn-export-untranslated" class="small-btn" hidden title="Download saved articles without translation.">Export without translation</button>
     </div>
     <div id="status-bar" role="status" aria-live="polite"></div>
     <script src="chrome-shim.js"></script><script src="shared-forum.js"></script><script src="queue-ui.js"></script><script src="popup.js"></script>

@@ -483,6 +483,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const select = document.getElementById(id);
             if (select) select.onchange = saveOptions;
         });
+        document.getElementById('opt-translation-target')?.addEventListener("input", syncTranslationIndicator);
         const testTranslationBtn = document.getElementById('btn-test-translation');
         if (testTranslationBtn) testTranslationBtn.onclick = testTranslationProvider;
         const clearTranslationCacheBtn = document.getElementById('btn-clear-translation-cache');
@@ -587,6 +588,7 @@ function setPdfAvailability(isAvailable) {
 
 // --- OPTIONS ---
 async function saveOptions(meta = {}) {
+    syncTranslationIndicator();
     const existing = (await browser.storage.local.get("savedOptions")).savedOptions || {};
     const pdfPageSize = document.getElementById('opt-pdf-page-size')?.value || "letter";
     const outputFormat = document.getElementById('opt-output-format')?.value || "epub";
@@ -688,6 +690,16 @@ async function restoreOptions() {
     syncPdfOptionsVisibility();
     syncImageOptionsState();
     syncAdvancedOptionSections();
+    syncTranslationIndicator();
+}
+
+function syncTranslationIndicator() {
+    const indicator = document.getElementById("translation-indicator");
+    if (!indicator) return;
+    indicator.hidden = !document.getElementById("opt-translate")?.checked;
+    const target = (document.getElementById("opt-translation-target")?.value || "").trim();
+    const label = TRANSLATION_LANGUAGE_SUGGESTIONS.find(([code]) => code.toLowerCase() === target.toLowerCase())?.[1];
+    indicator.textContent = target ? `Translation on · ${label || target}` : "Translation on";
 }
 
 function getOptions() {
@@ -1171,13 +1183,17 @@ async function refreshJobProgress() {
     const stages = {
         waiting_browser: "Waiting for browser", fetching_browser: "Fetching in browser",
         closing_browser: "Closing browser", waiting_processing: "Waiting to process",
-        waiting_verification: "Waiting for verification", processing_recovered: "Processing recovered page",
-        processing: "Processing", comments: "Fetching comments"
+        waiting_verification: "Waiting for browser capture", processing_recovered: "Processing recovered page",
+        processing: "Processing", comments: "Fetching comments", translating: "Translating"
     };
     const active = (job.source_states || []).filter(item => !["completed", "skipped", "queued"].includes(item.stage));
     active.sort((a, b) => Number(b.stage === "fetching_browser") - Number(a.stage === "fetching_browser"));
     let text = `${job.successful_sources || 0} saved, ${job.skipped_sources || 0} skipped / ${job.total_sources || 0}`;
     if ((job.media_warnings || []).length) text += `, ${job.media_warnings.length} images unavailable`;
+    const archiveFailures = (job.failed_source_details || []).filter(item => item.error_type === "ArchiveUnreachable");
+    if (archiveFailures.length) text += ` — Wayback unreachable for ${archiveFailures.length} source(s)`;
+    const translationFailures = (job.failed_source_details || []).filter(item => item.error_type === "TranslationError");
+    if (translationFailures.length) text += ` — Translation failed for ${translationFailures.length} source(s)`;
     if (active.length && ["running", "discovering"].includes(job.status)) {
         const source = active[0];
         let host = source.url;
@@ -1189,6 +1205,7 @@ async function refreshJobProgress() {
     document.getElementById("status-bar").textContent = text;
     document.getElementById("btn-finish-available").hidden = !job.can_finish;
     document.getElementById("btn-retry-saved").hidden = !job.can_retry;
+    document.getElementById("btn-export-untranslated").hidden = !job.can_export_untranslated;
     return job;
 }
 
@@ -1201,14 +1218,15 @@ async function finishAvailableArticles() {
     document.getElementById("status-bar").textContent = "Finishing with completed articles…";
 }
 
-async function retrySavedArticles() {
+async function retrySavedArticles(withoutTranslation = false) {
     const job = await refreshJobProgress();
     if (!job) return;
     const serverUrl = await getServerBaseUrl();
-    const response = await fetch(`${serverUrl}/jobs/${job.job_id}/retry`, { method: "POST" });
+    const exportQuery = withoutTranslation ? "?without_translation=true" : "";
+    const response = await fetch(`${serverUrl}/jobs/${job.job_id}/retry${exportQuery}`, { method: "POST" });
     if (!response.ok) throw new Error(await response.text());
     const submitted = await response.json();
-    await browser.storage.local.set({ lastDalaJob: { ...job, job_id: submitted.job_id, status: "queued", can_retry: false } });
+    await browser.storage.local.set({ lastDalaJob: { ...job, job_id: submitted.job_id, status: "queued", can_retry: false, can_export_untranslated: false } });
     browser.runtime.sendMessage({ action: "download", isBundle: true, payload: {
         existing_job_id: submitted.job_id, sources: [],
         output_format: job.output_media_type === "application/pdf" ? "pdf" : "epub"
@@ -1219,6 +1237,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const reportError = error => { document.getElementById("status-bar").textContent = error.message; };
     document.getElementById("btn-finish-available").onclick = () => finishAvailableArticles().catch(reportError);
     document.getElementById("btn-retry-saved").onclick = () => retrySavedArticles().catch(reportError);
+    document.getElementById("btn-export-untranslated").onclick = () => retrySavedArticles(true).catch(reportError);
     refreshJobProgress().catch(() => {});
     jobProgressTimer = setInterval(() => refreshJobProgress().catch(() => {}), 1000);
 });

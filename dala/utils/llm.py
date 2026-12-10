@@ -1,8 +1,61 @@
 import os
 import aiohttp
 import asyncio
+import math
+import re
+import hashlib
+from weakref import WeakKeyDictionary
 from typing import Any, Dict, Optional
 from ..models import log
+
+
+class LLMRequestError(RuntimeError):
+    """A provider failure that cannot be repaired by splitting the prompt."""
+
+
+class LLMTransientError(LLMRequestError):
+    """A temporary provider or connection failure."""
+
+
+class LLMRateLimitError(LLMRequestError):
+    def __init__(self, provider: str, delay: float):
+        self.delay = delay
+        super().__init__(f"{provider} rate limit (HTTP 429). Retry after {delay:g} seconds.")
+
+
+MAX_LLM_RATE_LIMIT_WAIT_SECONDS = 120
+_cooldowns = WeakKeyDictionary()
+
+
+async def _wait_for_cooldown(loop, cooldowns, key):
+    while (remaining := cooldowns.get(key, 0) - loop.time()) > 0:
+        if remaining > MAX_LLM_RATE_LIMIT_WAIT_SECONDS:
+            raise LLMRateLimitError(key[0], round(remaining, 1))
+        await asyncio.sleep(remaining)
+
+
+async def _provider_error(response, provider, cooldowns, key):
+    if response.status != 429:
+        error = LLMTransientError if response.status in {408, 500, 502, 503, 504} else LLMRequestError
+        return error(f"{provider} request failed (HTTP {response.status}).")
+    waits = []
+    header = response.headers.get("Retry-After", "")
+    if re.fullmatch(r"\d+(?:\.\d+)?", header):
+        waits.append(float(header))
+    if provider == "gemini":
+        try:
+            details = (await response.json(content_type=None)).get("error", {}).get("details", [])
+            for detail in details:
+                delay = detail.get("retryDelay", "")
+                if isinstance(delay, str) and re.fullmatch(r"\d+(?:\.\d+)?s", delay):
+                    waits.append(float(delay[:-1]))
+        except (ValueError, TypeError, AttributeError):
+            pass
+    delay = max((value for value in waits if math.isfinite(value)), default=60)
+    now = asyncio.get_running_loop().time()
+    cooldowns[key] = max(cooldowns.get(key, 0), now + delay)
+    return LLMRateLimitError(provider, delay)
+
 
 LLM_MODEL_PRESETS = {
     "gemini": (
@@ -85,16 +138,26 @@ class LLMHelper:
             model, requested_provider, bool(keys.get("gemini")), bool(keys.get("openrouter")), bool(keys.get("openai")),
         )
         active_key = keys.get(selected_provider)
+        request_options = request_options or {}
+        raise_errors = request_options.get("raise_provider_errors", False)
         if not active_key:
+            if raise_errors:
+                raise LLMRequestError(f"No API key for LLM provider {selected_provider}.")
             log.warning("No matching API key for LLM provider %s. Skipping LLM task.", selected_provider)
             return None
         target_model = model or DEFAULT_LLM_MODELS[selected_provider]
-        request_options = request_options or {}
+        loop = asyncio.get_running_loop()
+        cooldowns = _cooldowns.setdefault(loop, {})
+        key = (selected_provider, target_model, hashlib.sha256(active_key.encode()).digest())
+        if raise_errors:
+            await _wait_for_cooldown(loop, cooldowns, key)
 
         try:
             # Google Gemini (REST)
             if selected_provider == "gemini":
                 if "/" in target_model:
+                    if raise_errors:
+                        raise LLMRequestError(f"Invalid Gemini model ID: {target_model}.")
                     log.error("Gemini provider cannot use non-Gemini model id: %s", target_model)
                     return None
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
@@ -102,7 +165,7 @@ class LLMHelper:
                 generation_config = request_options.get("gemini_generation_config") or {}
                 if generation_config:
                     payload["generationConfig"] = generation_config
-                async with aiohttp.ClientSession() as session:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
                     async with session.post(url, headers={"x-goog-api-key": active_key}, json=payload) as resp:
                         if resp.status == 200:
                             data = await resp.json()
@@ -113,6 +176,8 @@ class LLMHelper:
                                 log.warning(f"Gemini API returned no candidates: {data}")
                                 return None
                         else:
+                            if raise_errors or resp.status == 429:
+                                raise await _provider_error(resp, selected_provider, cooldowns, key)
                             log.error(f"Gemini API Error: {resp.status} {await resp.text()}")
                             return None
 
@@ -122,6 +187,8 @@ class LLMHelper:
             if not use_openrouter:
                 target_model = target_model.removeprefix("openai/")
                 if "/" in target_model:
+                    if raise_errors:
+                        raise LLMRequestError(f"Invalid OpenAI model ID: {target_model}.")
                     log.error("OpenAI provider cannot use router model id: %s", target_model)
                     return None
 
@@ -150,15 +217,32 @@ class LLMHelper:
                     payload.setdefault("max_completion_tokens", payload.pop("max_tokens"))
                 payload.setdefault("reasoning_effort", "none" if target_model.startswith("gpt-6-luna") else "low")
             
-            async with aiohttp.ClientSession() as session:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
                 async with session.post(f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
                     if resp.status == 200:
                         data = await resp.json()
                         return data['choices'][0]['message']['content']
                     else:
+                        if raise_errors or resp.status == 429:
+                            raise await _provider_error(resp, selected_provider, cooldowns, key)
                         log.error(f"LLM API Error ({base_url}): {resp.status} {await resp.text()}")
                         return None
 
+        except LLMRequestError as exc:
+            if raise_errors:
+                raise
+            log.warning("%s", exc)
+            return None
+        except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
+            if raise_errors:
+                raise LLMTransientError(f"{selected_provider} connection failed ({type(exc).__name__}).") from exc
+            log.warning("LLM connection failed (%s).", type(exc).__name__)
+            return None
+        except aiohttp.ClientError as exc:
+            if raise_errors:
+                raise LLMRequestError(f"{selected_provider} request failed ({type(exc).__name__}).") from exc
+            log.warning("LLM request failed (%s).", type(exc).__name__)
+            return None
         except Exception as e:
             log.error(f"LLM call failed: {e}")
             return None

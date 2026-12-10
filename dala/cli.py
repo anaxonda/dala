@@ -385,7 +385,10 @@ def parse_args():
     parser.add_argument("--api-key", help="API Key for LLM (overrides env vars)")
     parser.add_argument("--summary", action="store_true", help="Generate AI summary at start of article")
     parser.add_argument("--translate", dest="translation_target_lang", help="Translate article text to this target language")
-    parser.add_argument("--translation-provider", choices=["llm", "google"], default="llm", help="Translation provider")
+    parser.add_argument(
+        "--translation-provider", choices=["llm", "llm-google", "google"], default="llm",
+        help="Translation provider (llm-google falls back from the LLM to Google Translate)",
+    )
     parser.add_argument("--translation-source", default="auto", help="Source language for translation (default: auto)")
     parser.add_argument(
         "--translation-display",

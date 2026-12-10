@@ -67,6 +67,120 @@ async def test_reddit_resolves_share_url_before_fetching_thread_json():
     assert "Post body." in book.chapters[0].content_html
 
 
+@pytest.mark.asyncio
+async def test_reddit_uses_captured_thread_after_forbidden_json():
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    capture = """
+      <div class="sitetable">
+        <div class="thing link" data-fullname="t3_abc" data-author="poster">
+          <a class="title">Captured title</a>
+          <div class="usertext-body"><div class="md"><p>Captured post.</p></div></div>
+        </div>
+      </div>
+      <div class="commentarea">
+        <div class="thing comment" data-fullname="t1_first" data-author="reader">
+          <div class="entry"><div class="usertext-body"><div class="md"><p>First comment.</p></div></div></div>
+          <div class="child">
+            <div class="thing comment" data-fullname="t1_reply" data-author="reply">
+              <div class="entry"><div class="usertext-body"><div class="md"><p>Nested reply.</p></div></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    """
+    with aioresponses() as mock:
+        mock.get("https://old.reddit.com/r/test/comments/abc/post.json?raw_json=1", status=403)
+        async with aiohttp.ClientSession() as session:
+            context = ConversionContext(session, ConversionOptions(no_images=True, max_depth=1))
+            book = await RedditDriver().prepare_book_data(context, Source(url=url, html=capture))
+        assert sum(map(len, mock.requests.values())) == 1
+    assert book.title == "Captured title"
+    assert "Captured post." in book.chapters[0].content_html
+    assert "First comment." in book.chapters[1].content_html
+    assert "Nested reply." not in book.chapters[1].content_html
+
+
+@pytest.mark.asyncio
+async def test_reddit_requests_browser_capture_only_when_opted_in():
+    from dala.core.browser import BrowserRecoveryRequired
+
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    api = "https://old.reddit.com/r/test/comments/abc/post.json?raw_json=1"
+    with aioresponses() as mock:
+        mock.get(api, status=403, repeat=True)
+        async with aiohttp.ClientSession() as session:
+            driver = RedditDriver()
+            assert await driver.prepare_book_data(ConversionContext(session, ConversionOptions()), Source(url=url)) is None
+            with pytest.raises(BrowserRecoveryRequired) as exc:
+                options = ConversionOptions(browser_challenge_action="user_browser")
+                await driver.prepare_book_data(ConversionContext(session, options), Source(url=url))
+    assert (exc.value.url, exc.value.capture_kind) == (url.replace("old.reddit.com", "www.reddit.com"), "reddit")
+
+
+@pytest.mark.asyncio
+async def test_reddit_uses_modern_browser_capture_for_old_reddit_source():
+    old_url = "https://old.reddit.com/r/test/comments/abc/post/"
+    modern_url = "https://www.reddit.com/r/test/comments/abc/post/"
+    capture = """<shreddit-post post-title="Modern title" id="t3_abc">
+        <div slot="text-body"><p>Written post.</p></div>
+    </shreddit-post><shreddit-comment thingid="t1_comment">
+        <div><p slot="comment">Readable comment.</p></div>
+    </shreddit-comment>"""
+    source = Source(
+        url=old_url,
+        html='<div class="sitetable"><div class="thing link"><a class="title">Old title</a></div></div>',
+        page_htmls=[{"url": modern_url, "html": capture}],
+    )
+    with aioresponses() as mock:
+        mock.get(old_url.rstrip("/") + ".json?raw_json=1", status=403)
+        async with aiohttp.ClientSession() as session:
+            context = ConversionContext(session, ConversionOptions(browser_challenge_action="user_browser"))
+            book = await RedditDriver().prepare_book_data(context, source)
+    assert book.source_url == old_url
+    assert "Written post." in book.chapters[0].content_html
+    assert "Readable comment." in book.chapters[1].content_html
+
+
+@pytest.mark.asyncio
+async def test_reddit_title_only_capture_is_not_a_success():
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    api = "https://old.reddit.com/r/test/comments/abc/post.json?raw_json=1"
+    capture = """<div class="sitetable"><div class="thing link" data-fullname="t3_abc">
+        <a class="title" href="https://www.reddit.com/r/test/comments/abc/post/">Captured title</a>
+        <div class="usertext-body"><div class="md"> </div></div>
+    </div></div>"""
+    with aioresponses() as mock:
+        mock.get(api, status=403)
+        async with aiohttp.ClientSession() as session:
+            context = ConversionContext(session, ConversionOptions())
+            assert await RedditDriver().prepare_book_data(context, Source(url=url, html=capture)) is None
+
+
+@pytest.mark.asyncio
+async def test_reddit_preserves_captured_video_link_and_poster(monkeypatch):
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    api = "https://old.reddit.com/r/test/comments/abc/post.json?raw_json=1"
+    video = "https://v.redd.it/test-video/DASH_720.mp4"
+    poster = "https://preview.redd.it/test-video.jpg"
+    capture = f"""<div class="sitetable"><div class="thing link" data-fullname="t3_abc">
+        <a class="title" href="/r/test/comments/abc/post/">Video post</a>
+        <div class="expando" data-cachedhtml='&lt;video poster="{poster}"&gt;
+            &lt;source src="{video}" type="video/mp4"&gt;&lt;/video&gt;'></div>
+    </div></div>"""
+    process_images = AsyncMock()
+    monkeypatch.setattr("dala.drivers.reddit.ImageProcessor.process_images", process_images)
+    with aioresponses() as mock:
+        mock.get(api, status=403)
+        async with aiohttp.ClientSession() as session:
+            context = ConversionContext(session, ConversionOptions())
+            book = await RedditDriver().prepare_book_data(context, Source(url=url, html=capture))
+    assert book is not None
+    assert f'href="{video}"' in book.chapters[0].content_html
+    assert f'src="{poster}"' in book.chapters[0].content_html
+    assert "Open Reddit video" in book.chapters[0].content_html
+    process_images.assert_awaited_once()
+
+
 def article_data(raw_html, url):
     return {
         "success": True, "title": "Example article", "author": "Author",
@@ -195,3 +309,47 @@ async def test_hn_linked_article_extraction_uses_target_profile(monkeypatch, tar
             book = await HackerNewsDriver().prepare_book_data(context, Source(url="https://news.ycombinator.com/item?id=123"))
     assert extract.await_args.kwargs["profile"] is target_profile
     assert book.chapters[0].is_article
+
+
+def _reddit_listing_json(post_id="abc"):
+    import json
+    return json.dumps([
+        {"data": {"children": [{"kind": "t3", "data": {
+            "id": post_id, "title": "JSON title", "author": "poster", "subreddit": "test",
+            "selftext_html": "&lt;p&gt;Written in JSON.&lt;/p&gt;",
+            "url": f"https://www.reddit.com/r/test/comments/{post_id}/post/",
+        }}]}},
+        {"data": {"children": [{"kind": "t1", "data": {
+            "id": "c1", "author": "commenter", "body_html": "&lt;p&gt;JSON comment.&lt;/p&gt;",
+            "replies": "",
+        }}]}},
+    ])
+
+
+@pytest.mark.asyncio
+async def test_reddit_uses_extension_fetched_thread_json_when_server_is_blocked():
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    api = "https://old.reddit.com/r/test/comments/abc/post.json?raw_json=1"
+    with aioresponses() as mock:
+        mock.get(api, status=403)
+        async with aiohttp.ClientSession() as session:
+            context = ConversionContext(session, ConversionOptions())
+            book = await RedditDriver().prepare_book_data(context, Source(url=url, html=_reddit_listing_json()))
+    assert book is not None
+    assert book.title == "JSON title"
+    assert "Written in JSON." in book.chapters[0].content_html
+    assert "JSON comment." in book.chapters[1].content_html
+
+
+def test_reddit_listing_json_rejects_non_thread_payloads():
+    assert RedditDriver.parse_usable_capture("[1, 2]", "https://www.reddit.com/r/t/comments/a/") == ({}, [])
+    assert RedditDriver.parse_usable_capture("[not json", "https://www.reddit.com/r/t/comments/a/") == ({}, [])
+
+
+def test_old_reddit_capture_uses_fullname_for_post_id():
+    capture = """<div class="sitetable"><div id="thing_t3_abc" class="thing link" data-fullname="t3_abc">
+        <a class="title" href="/r/test/comments/abc/post/">Title</a>
+        <div class="usertext-body"><div class="md"><p>Body</p></div></div>
+    </div></div>"""
+    post, _ = RedditDriver.parse_usable_capture(capture, "https://old.reddit.com/r/test/comments/abc/post/")
+    assert post["id"] == "abc"

@@ -6,7 +6,7 @@ from itertools import islice
 from urllib.parse import urlparse, parse_qs, urlencode
 from bs4 import BeautifulSoup
 from ebooklib import epub
-from youtube_transcript_api import YouTubeTranscriptApi, TranscriptsDisabled, NoTranscriptFound
+from youtube_transcript_api import AgeRestricted, IpBlocked, NoTranscriptFound, RequestBlocked, TranscriptsDisabled, YouTubeTranscriptApi
 try:
     from youtube_comment_downloader import YoutubeCommentDownloader, SORT_BY_POPULAR, SORT_BY_RECENT
     HAS_COMMENTS = True
@@ -25,6 +25,7 @@ from ..core.extractor import ArticleExtractor
 from ..core.image_processor import ImageProcessor
 from ..core.profiles import ProfileManager
 from ..core.session import fetch_with_retry
+from ..core.browser import BrowserRecoveryRequired
 from ..core.translation import comparable_language, normalize_translation_display
 from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html
@@ -48,10 +49,13 @@ class YouTubeDriver(BaseDriver):
             log.error("Could not extract video ID")
             return None
         watch_url = f"https://www.youtube.com/watch?{urlencode({'v': video_id})}"
+        captured_html = source.captured_html_for(watch_url) or source.html
 
         # 1. Fetch Page for Metadata (Title, Author, Thumbnail)
         try:
-            html_content, _ = await fetch_with_retry(session, watch_url, 'text')
+            html_content = captured_html
+            if not html_content:
+                html_content, _ = await fetch_with_retry(session, watch_url, 'text')
             soup = BeautifulSoup(html_content, 'html.parser')
             title = soup.find("meta", property="og:title")
             title = title["content"] if title else f"YouTube Video {video_id}"
@@ -78,7 +82,7 @@ class YouTubeDriver(BaseDriver):
 
         # 2. Fetch Transcript
         loop = asyncio.get_running_loop()
-        transcript_list = []
+        transcript_list = self.parse_browser_transcript(captured_html)
         is_generated = False
         transcript_language = None
         transcript_translation_satisfied = False
@@ -149,11 +153,16 @@ class YouTubeDriver(BaseDriver):
 
                 return best.fetch().to_raw_data(), best.is_generated, final_language, satisfied
 
-            transcript_list, is_generated, transcript_language, transcript_translation_satisfied = await loop.run_in_executor(None, _fetch_smart_transcript)
+            if not transcript_list:
+                transcript_list, is_generated, transcript_language, transcript_translation_satisfied = await loop.run_in_executor(None, _fetch_smart_transcript)
 
         except (TranscriptsDisabled, NoTranscriptFound) as e:
 
             log.warning(f"No transcript available: {e}")
+        except (IpBlocked, RequestBlocked, AgeRestricted) as exc:
+            if options.browser_challenge_action == "user_browser":
+                raise BrowserRecoveryRequired(watch_url, "Open Show transcript in YouTube", "youtube_transcript") from exc
+            log.warning("YouTube transcript access was blocked: %s", exc)
         except Exception as e:
             log.error(f"Transcript fetch error: {e}")
 
@@ -371,6 +380,30 @@ class YouTubeDriver(BaseDriver):
             href = html.escape(f"{watch_url}&t={seconds}s", quote=True)
             links[index] = f'<a class="youtube-timestamp" href="{href}">{label}</a>'
         return links
+
+    @staticmethod
+    def parse_browser_transcript(raw_html: Optional[str]) -> List[Dict]:
+        if not raw_html:
+            return []
+        soup = BeautifulSoup(raw_html, "html.parser")
+        segments = soup.select("ytd-transcript-segment-renderer, transcript-segment-view-model")
+        rows = []
+        for segment in segments:
+            time_node = segment.select_one(".segment-timestamp, .ytwTranscriptSegmentViewModelTimestamp")
+            text_node = segment.select_one('.segment-text, span[role="text"]')
+            if time_node is None or text_node is None:
+                continue
+            timestamp = time_node.get_text(strip=True)
+            text = text_node.get_text(" ", strip=True)
+            if not text or not re.fullmatch(r"(?:\d+:)?\d{1,3}:\d{2}", timestamp):
+                continue
+            start = sum(int(part) * 60 ** power for power, part in enumerate(reversed(timestamp.split(":"))))
+            if rows and start < rows[-1]["start"]:
+                return []
+            if rows:
+                rows[-1]["duration"] = start - rows[-1]["start"]
+            rows.append({"text": text, "start": start, "duration": 0})
+        return rows
 
     @staticmethod
     def _restore_timestamp_links(formatted: str, links: dict[int, str]) -> Optional[str]:

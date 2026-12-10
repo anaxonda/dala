@@ -6,7 +6,7 @@ import logging
 import mimetypes
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Any, Tuple
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urldefrag, urlparse
 from bs4 import BeautifulSoup
 
 # --- Constants ---
@@ -123,6 +123,16 @@ class Source:
     is_forum: bool = False
     published_date: Optional[str] = None
     saved_at: Optional[str] = None
+
+    def captured_html_for(self, url: str) -> Optional[str]:
+        target = urldefrag(url).url
+        if target == urldefrag(self.url).url and self.html:
+            return self.html
+        for page in self.page_htmls or []:
+            captured_url = page.get("url")
+            if isinstance(captured_url, str) and urldefrag(captured_url).url == target:
+                return page.get("html")
+        return None
 
 @dataclass
 class SiteProfile:

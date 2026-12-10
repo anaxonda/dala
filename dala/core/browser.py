@@ -29,10 +29,29 @@ class BrowserChallengeError(BrowserFetchError):
     def __init__(self, url: str, marker: str):
         self.url = url
         self.marker = marker
+        self.capture_kind = "article"
+        self.capture_page = None
         super().__init__(
             "Browser was served an anti-bot/challenge page "
             f"({marker}) for {url}. Verification is required in the server browser."
         )
+
+
+class BrowserRecoveryRequired(BrowserChallengeError):
+    """An explicitly blocked source may be readable in the user's browser."""
+
+    def __init__(self, url: str, marker: str, capture_kind: str = "article", capture_page: Optional[int] = None):
+        self.url = url
+        self.marker = marker
+        self.capture_kind = capture_kind
+        self.capture_page = capture_page
+        BrowserFetchError.__init__(self, f"Browser capture needed for {url}: {marker}")
+
+
+class BrowserAccessDenied(BrowserFetchError):
+    def __init__(self, status: int, url: str):
+        self.status = status
+        super().__init__(f"Browser navigation returned HTTP {status} for {url}")
 
 
 @dataclass
@@ -45,6 +64,7 @@ class BrowserFetchOptions:
     wait_until: str = "load"
     settle_ms: int = 1000
     challenge_action: str = "archive"
+    prefer_http: bool = False
 
 
 @dataclass
@@ -325,7 +345,8 @@ async def _fetch_rendered_source(url: str, options: BrowserFetchOptions) -> Brow
                     Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
                     """
                 )
-                page = context.pages[0] if context.pages else await context.new_page()
+                # Startup pages in a persistent profile can be owned by an extension.
+                page = await context.new_page()
                 page.set_default_timeout(options.timeout_ms)
                 captured_assets = []
                 capture_tasks = []
@@ -383,12 +404,16 @@ async def _fetch_rendered_source(url: str, options: BrowserFetchOptions) -> Brow
                         task.cancel()
                     await asyncio.gather(*capture_tasks, return_exceptions=True)
                 if response and response.status >= 400:
+                    if response.status in {401, 403}:
+                        raise BrowserAccessDenied(response.status, url)
                     raise BrowserFetchError(f"Browser navigation returned HTTP {response.status} for {url}")
                 final_url = page.url
                 cookies = _cookies_for_url(await context.cookies(final_url), final_url)
                 return BrowserFetchResult(url=final_url, html=html, cookies=cookies, assets=captured_assets)
             except PlaywrightTimeoutError as exc:
                 raise BrowserFetchError(f"Browser navigation timed out after {options.timeout_ms}ms for {url}") from exc
+            except PlaywrightError as exc:
+                raise BrowserFetchError(f"Browser could not load {url}: {exc}") from exc
             finally:
                 for task in capture_tasks:
                     if not task.done():

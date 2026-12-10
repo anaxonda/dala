@@ -13,6 +13,7 @@ from ..models import (
     HN_ITEM_URL_BASE
 )
 from ..core.extractor import ArticleExtractor
+from ..core.browser import BrowserChallengeError
 from ..core.image_processor import ImageProcessor
 from ..core.session import fetch_with_retry
 from ..core.profiles import ProfileManager
@@ -177,7 +178,10 @@ class HackerNewsDriver(BaseDriver):
                     from .generic import GenericDriver
                     from ..core.dispatcher import DriverDispatcher
                     
-                    temp_source = Source(url=article_url, cookies=source.cookies) 
+                    temp_source = Source(
+                        url=article_url, html=source.captured_html_for(article_url), cookies=source.cookies,
+                        page_htmls=source.page_htmls,
+                    )
                     temp_driver = DriverDispatcher.get_driver(temp_source, temp_profile)
                     
                     # If it's not Generic and not HN (recursive), use it
@@ -185,6 +189,8 @@ class HackerNewsDriver(BaseDriver):
                         site_label = temp_driver.__class__.__name__.replace("Driver", "")
                         log.info(f"Delegating linked article to {temp_driver.__class__.__name__} (Site: {site_label})")
                         sub_book = await temp_driver.prepare_book_data(replace(context, profile=temp_profile), temp_source)
+                except BrowserChallengeError:
+                    raise
                 except Exception as e:
                     log.warning(f"Failed to delegate to specialized driver: {e}")
 
@@ -211,6 +217,7 @@ class HackerNewsDriver(BaseDriver):
                     session,
                     article_url,
                     force_archive=options.archive,
+                    raw_html=source.captured_html_for(article_url),
                     profile=temp_profile,
                     browser_options=browser_options,
                     include_pdf_images=not options.no_images,

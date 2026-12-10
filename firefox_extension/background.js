@@ -67,7 +67,9 @@ browser.runtime.onInstalled.addListener(() => {
 // Keep existing IDs and update in place: worker wakeups must not remove open menus.
 const menusApi = browser.menus || browser.contextMenus || globalThis.chrome?.contextMenus;
 let contextMenuRegistration = null;
-const DALA_MENU_CONTEXTS = ["page", "link", "selection", "image", "video", "audio", "frame", "editable"];
+// Firefox can also show the items when right-clicking a tab in the tab strip; Chrome cannot.
+const DALA_MENU_CONTEXTS = ["page", "link", "selection", "image", "video", "audio", "frame", "editable",
+    ...(menusApi?.ContextType?.TAB ? ["tab"] : [])];
 
 function createContextMenu(properties) {
     return new Promise((resolve, reject) => {
@@ -112,6 +114,55 @@ function contextMenuTarget(info, tab) {
     return {url, title: info.linkUrl && info.linkUrl !== tab?.url ? info.linkText || "" : tab?.title || ""};
 }
 
+const GENERIC_LINK_TITLE = /^(?:[\d.,]+\s*[km]?\s+)?(?:comments?|discuss(?:ion)?|repl(?:y|ies)|points?|thread)$/i;
+
+// Runs in the page: link lists such as HN label the discussion link "33 comments",
+// so find the item's real headline next to the clicked link.
+function findListedLinkTitle(linkUrl) {
+    const clean = value => (value || "").replace(/\s+/g, " ").trim();
+    const generic = /^(?:[\d.,]+\s*[km]?\s+)?(?:comments?|discuss(?:ion)?|repl(?:y|ies)|points?|thread)$/i;
+    let target;
+    try { target = new URL(linkUrl, location.href); } catch (_) { return ""; }
+    if (target.hostname === "news.ycombinator.com" && target.pathname === "/item") {
+        const id = target.searchParams.get("id");
+        const row = id && document.getElementById(id);
+        const headline = row && row.querySelector(".titleline > a, a.storylink");
+        if (headline && clean(headline.textContent)) return clean(headline.textContent);
+    }
+    const anchors = Array.from(document.querySelectorAll("a[href]")).filter(anchor => anchor.href === target.href);
+    for (const anchor of anchors) {
+        const item = anchor.closest("shreddit-post, .thing, article, li, tr");
+        if (!item) continue;
+        const attr = item.getAttribute("post-title");
+        if (clean(attr)) return clean(attr);
+        const headline = item.querySelector("a.title, .titleline > a, [slot='title'], h1, h2, h3, a.u-url");
+        const text = headline && clean(headline.textContent);
+        if (text && !generic.test(text)) return text;
+    }
+    return "";
+}
+
+async function resolveContextLinkTitle(tab, target) {
+    if (!target.title || !GENERIC_LINK_TITLE.test(target.title.trim()) || !tab?.id) return target.title;
+    try {
+        if (typeof chrome !== "undefined" && chrome.scripting && chrome.scripting.executeScript) {
+            const results = await new Promise(resolve => {
+                chrome.scripting.executeScript({ target: { tabId: tab.id }, func: findListedLinkTitle, args: [target.url] }, value => {
+                    resolve(chrome.runtime.lastError ? null : value);
+                });
+            });
+            return (results && results[0] && results[0].result) || "";
+        }
+        const results = await browser.tabs.executeScript(tab.id, {
+            code: `(${findListedLinkTitle.toString()})(${JSON.stringify(target.url)})`
+        });
+        return (results && results[0]) || "";
+    } catch (error) {
+        console.warn("Could not read the linked item's title", error);
+        return "";
+    }
+}
+
 async function handleContextMenuClick(info, tab) {
     if (info.menuItemId === "add-selected-to-queue") {
         const tabs = await browser.tabs.query({currentWindow: true, highlighted: true});
@@ -124,7 +175,7 @@ async function handleContextMenuClick(info, tab) {
     const target = contextMenuTarget(info, tab);
     if (!target) return;
     if (info.menuItemId === "add-to-queue") {
-        await addToQueue(target.url, target.title);
+        await addToQueue(target.url, await resolveContextLinkTitle(tab, target));
     } else if (info.menuItemId === "download-page") {
         // A link may target a different document; never attach the current
         // page's captured HTML or session assets to that other URL.
@@ -1145,10 +1196,59 @@ function sourceTabKey(url) {
     try {
         const parsed = new URL(url);
         parsed.hash = "";
+        // old/new/www Reddit hosts show the same thread; users may be redirected between them.
+        if (REDDIT_THREAD_HOSTS.has(parsed.hostname)) {
+            parsed.protocol = "https:";
+            parsed.hostname = "www.reddit.com";
+        }
         parsed.pathname = parsed.pathname.replace(/\/$/, "") || "/";
         return parsed.toString();
     } catch (_) {
         return url;
+    }
+}
+
+const REDDIT_THREAD_HOSTS = new Set(["reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com"]);
+
+function redditThreadJsonUrl(url) {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    parsed.search = "";
+    parsed.pathname = parsed.pathname.replace(/\/$/, "").replace(/\.json$/, "") + ".json";
+    parsed.searchParams.set("raw_json", "1");
+    return parsed.toString();
+}
+
+// The extension runs inside the user's logged-in browser, so it can read the thread
+// JSON without an open tab when Reddit blocks the local server.
+async function captureRedditJson(pending, serverUrl, jobId, signal) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal) signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 15000);
+    try {
+        const response = await fetch(redditThreadJsonUrl(pending.url), {
+            credentials: "include", headers: { Accept: "application/json" }, signal: controller.signal
+        });
+        if (!response.ok) {
+            console.warn(`Reddit JSON fetch in browser returned ${response.status}; trying a tab capture.`);
+            return false;
+        }
+        const body = await response.text();
+        if (!body.trim().startsWith("[")) return false;
+        const submit = await fetch(`${serverUrl}/jobs/${jobId}/sources/${pending.recovery_id}/capture`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: pending.url, html: body }), signal: controller.signal
+        });
+        if (!submit.ok && submit.status !== 409) console.warn("Reddit JSON capture rejected:", submit.status);
+        return submit.ok || submit.status === 409;
+    } catch (error) {
+        if (signal && signal.aborted) throw error;
+        console.warn("Reddit JSON fetch in browser failed; trying a tab capture:", error);
+        return false;
+    } finally {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener("abort", abort);
     }
 }
 
@@ -1164,12 +1264,27 @@ async function recoverBundleSources(job, serverUrl, payload, recoveries, signal)
         if (!state) {
             state = { nextCaptureAt: 0, opened: false, submitted: false };
             recoveries.set(pending.recovery_id, state);
+            if (pending.capture_kind === "youtube_transcript") {
+                try {
+                    await browser.notifications.create({
+                        type: "basic", iconUrl: "icon.png", title: "Open the YouTube transcript",
+                        message: "Choose Show transcript in the video description so Dala can finish the download."
+                    });
+                } catch (_) { }
+            }
         }
         if (state.submitted || Date.now() < state.nextCaptureAt) continue;
         state.nextCaptureAt = Date.now() + 3000;
+        if (pending.capture_kind === "reddit" && !state.jsonTried) {
+            state.jsonTried = true;
+            if (await captureRedditJson(pending, serverUrl, job.job_id, signal)) {
+                state.submitted = true;
+                continue;
+            }
+        }
         try {
             const tabs = await browser.tabs.query({});
-            const matches = tabs.filter(tab => sourceTabKey(tab.url) === sourceTabKey(pending.url))
+            const matches = tabs.filter(tab => sourceTabKey(tab.pendingUrl || tab.url) === sourceTabKey(pending.url))
                 .sort((a, b) => Number(b.status === "complete") - Number(a.status === "complete"));
             if (!matches.length && !state.opened) {
                 state.opened = true;

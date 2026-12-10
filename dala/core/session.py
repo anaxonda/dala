@@ -8,6 +8,12 @@ from typing import List, Dict, Optional, Any, Tuple
 from aiohttp.resolver import ThreadedResolver
 from ..models import log, REQUEST_TIMEOUT, MAX_RETRIES, RETRY_DELAY
 
+
+class SourceAccessDenied(RuntimeError):
+    def __init__(self, status: int, url: str):
+        self.status = status
+        super().__init__(f"HTTP {status} for {url}")
+
 def load_cookie_file(path: str) -> List[Dict[str, str]]:
     """Parse Netscape cookie file format into a list of dict entries."""
     cookies = []
@@ -46,7 +52,9 @@ async def fetch_with_retry(
     extra_headers: Optional[Dict[str, str]] = None,
     max_retries: int = MAX_RETRIES,
     backoff: float = RETRY_DELAY,
-    timeout=None
+    timeout=None,
+    raise_connection_error: bool = False,
+    report_access_denied: bool = False,
 ):
     final_url = url
     for attempt in range(max_retries):
@@ -63,6 +71,9 @@ async def fetch_with_retry(
 
             async with session.get(url, allow_redirects=allow_redirects, headers=headers, timeout=timeout or REQUEST_TIMEOUT) as response:
                 final_url = str(response.url)
+
+                if report_access_denied and response.status in {401, 403}:
+                    raise SourceAccessDenied(response.status, final_url)
 
                 if response.status == 429:
                     retry_after = int(response.headers.get("Retry-After", 10))
@@ -94,10 +105,16 @@ async def fetch_with_retry(
                 elif response_type == 'headers': return response.headers, final_url
                 else: return response, final_url
 
+        except SourceAccessDenied:
+            raise
         except (aiohttp.ClientError, asyncio.TimeoutError, UnicodeDecodeError) as e:
+            if attempt + 1 == max_retries:
+                log.warning("Final attempt failed for %s: %s", url, e)
+                if raise_connection_error and isinstance(e, (aiohttp.ClientConnectionError, asyncio.TimeoutError)):
+                    raise
+                return None, url
             wait = backoff * (2 ** attempt)
             log.warning(f"Attempt {attempt + 1}/{max_retries} failed for {url}: {e}. Retrying in {wait}s.")
-            if attempt + 1 == max_retries: return None, url
             await asyncio.sleep(wait)
         except Exception as e:
             log.error(f"Unexpected error for {url}: {e}")

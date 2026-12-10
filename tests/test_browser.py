@@ -276,7 +276,13 @@ async def test_browser_capture_has_deadlines_for_non_navigation_waits(monkeypatc
             return '<article>Readable article</article>'
 
     class Context:
-        pages = [Page()]
+        @property
+        def pages(self):
+            pytest.fail("Browser capture should not reuse a persistent profile's startup pages")
+
+        async def new_page(self):
+            return Page()
+
         async def add_init_script(self, script):
             pass
         async def cookies(self, url):

@@ -75,5 +75,50 @@ async function exercise(directory) {
         context.recoverBundleSources(job, 'http://localhost:8000', payload, new Map(), { aborted: true }),
         { name: 'AbortError' }
     );
+
+    await exerciseReddit(source);
+}
+
+async function exerciseReddit(source) {
+    const helper = source.slice(source.indexOf('function sourceTabKey('), source.indexOf('async function runServerJob('));
+    const json = '[{"data":{"children":[]}},{"data":{"children":[]}}]';
+    let jsonStatus = 200;
+    const requests = [], created = [];
+    const tabs = [{ id: 9, url: 'https://old.reddit.com/r/t/comments/abc/post/', status: 'complete' }];
+    const context = vm.createContext({
+        URL, Map, Set, DOMException, AbortController, setTimeout, clearTimeout, console, Date,
+        browser: {
+            tabs: { query: async () => tabs, create: async value => { created.push(value); },
+                executeScript: async () => [{ url: tabs[0].url, html: '<div>old reddit</div>' }] },
+            notifications: { create: () => {} }
+        },
+        chrome: { runtime: {}, scripting: { executeScript: (options, callback) => {
+            callback([{ result: { url: tabs[0].url, html: '<div>old reddit</div>' } }]);
+        } } },
+        fetch: async (url, options) => {
+            requests.push({ url, options });
+            if (url.includes('.json')) return { ok: jsonStatus === 200, status: jsonStatus, text: async () => json };
+            return { ok: true, status: 200 };
+        },
+        abortableDelay: async () => new Promise(() => {}),
+        getCookiesForUrl: async () => null
+    });
+    vm.runInContext(helper, context);
+    const pending = { recovery_id: 'r', url: 'https://www.reddit.com/r/t/comments/abc/post/', capture_kind: 'reddit' };
+    const job = { job_id: 'job', source_recoveries: [pending] };
+    await context.recoverBundleSources(job, 'http://localhost:8000', { sources: [] }, new Map());
+    assert.equal(requests[0].url, 'https://www.reddit.com/r/t/comments/abc/post.json?raw_json=1');
+    assert.equal(requests[0].options.credentials, 'include');
+    assert.equal(JSON.parse(requests[1].options.body).html, json, 'Submit browser-fetched JSON');
+    assert.equal(requests.length, 2, 'No tab capture after JSON succeeds');
+    assert.equal(created.length, 0);
+
+    // Logged out: fall back to the existing old.reddit tab instead of opening www.reddit.com.
+    jsonStatus = 403;
+    requests.length = 0;
+    await context.recoverBundleSources(job, 'http://localhost:8000', { sources: [] }, new Map());
+    assert.equal(created.length, 0, 'old.reddit tab matches a www.reddit recovery');
+    assert.equal(JSON.parse(requests[1].options.body).html, '<div>old reddit</div>');
+    assert.equal(JSON.parse(requests[1].options.body).url, pending.url);
 }
 exercise(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });

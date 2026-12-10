@@ -1,11 +1,171 @@
+import asyncio
+
 import pytest
 from aioresponses import aioresponses
 from bs4 import BeautifulSoup
+from deep_translator import GoogleTranslator
+from deep_translator.exceptions import TooManyRequests
 from yarl import URL
 
-from dala.core.translation import TranslationCache, TranslationError, TranslationProcessor, normalize_translation_display
+from dala.core.translation import (
+    TranslationCache, TranslationError, TranslationProcessor, batched_texts, normalize_translation_display,
+)
 from dala.models import BookData, Chapter, ConversionOptions
-from dala.utils.llm import LLMHelper, infer_llm_provider
+from dala.utils.llm import LLMHelper, LLMRequestError, infer_llm_provider
+
+
+def test_translation_batch_packs_short_blocks_without_raising_character_limit():
+    short_blocks = [f"Block {index}" for index in range(49)]
+    assert list(batched_texts(short_blocks)) == [short_blocks[:48], short_blocks[48:]]
+
+    longer_blocks = ["a" * 4500, "b" * 4500, "c" * 4500]
+    assert list(batched_texts(longer_blocks)) == [longer_blocks[:2], longer_blocks[2:]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("responses", [(503, 200), (503, 503, 503), (403,)])
+async def test_gemini_retries_only_transient_provider_errors_within_budget(monkeypatch, responses):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-transient")
+    model = "gemini-3.5-flash-lite"
+    endpoint = URL(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    waits = []
+
+    async def record_wait(delay):
+        waits.append(delay)
+
+    monkeypatch.setattr("dala.core.translation.asyncio.sleep", record_wait)
+    monkeypatch.setattr("dala.core.translation.random.uniform", lambda *_: 0)
+    options = ConversionOptions(
+        llm_provider="gemini", llm_model=model, translation_target_lang="fr", translation_cache=False,
+    )
+    with aioresponses() as mock:
+        for status in responses:
+            payload = {"candidates": [{"content": {"parts": [
+                {"text": '[{"id":"0","text":"Bonjour"},{"id":"1","text":"Au revoir"}]'},
+            ]}}]} if status == 200 else {}
+            mock.post(endpoint, status=status, payload=payload)
+        if responses[-1] == 200:
+            assert await TranslationProcessor.translate_texts(["Hello", "Goodbye"], options) == {
+                "Hello": "Bonjour", "Goodbye": "Au revoir",
+            }
+        else:
+            with pytest.raises(TranslationError, match=f"HTTP {responses[-1]}"):
+                await TranslationProcessor.translate_texts(["Hello", "Goodbye"], options)
+        requests = mock.requests[("POST", endpoint)]
+        assert len(requests) == len(responses)
+        assert all(request.kwargs["json"] == requests[0].kwargs["json"] for request in requests)
+    assert waits == [2 ** attempt for attempt in range(len(responses) - 1)]
+
+
+@pytest.mark.asyncio
+async def test_parallel_sources_share_provider_slots(monkeypatch):
+    monkeypatch.setenv("DALA_TRANSLATION_CONCURRENCY", "2")
+    monkeypatch.setattr("dala.core.translation.batched_texts", lambda texts: ([text] for text in texts))
+    active = 0
+    peak = 0
+    order = []
+
+    async def translate(texts, *_):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        order.extend(texts)
+        await asyncio.sleep(0)
+        active -= 1
+        return {text: f"Translated {text}" for text in texts}
+
+    monkeypatch.setattr("dala.core.translation.translate_with_llm", translate)
+    slots = {"llm": asyncio.Semaphore(2)}
+    options = ConversionOptions(translation_target_lang="fr", translation_cache=False)
+    first = [f"First source {index}" for index in range(6)]
+    second = ["Second source"]
+    translated = await asyncio.gather(*(
+        TranslationProcessor.translate_texts(texts, options, batch_slots=slots) for texts in (first, second)
+    ))
+    assert [set(result) for result in translated] == [set(first), set(second)]
+    assert peak == 2
+    assert order.index(second[0]) < order.index(first[-1])
+
+
+@pytest.mark.asyncio
+async def test_gemini_rate_limit_honors_retry_info(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-rate-limit")
+    model = "gemini-3.5-flash-lite"
+    endpoint = URL(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    options = ConversionOptions(
+        llm_provider="gemini", llm_model=model, translation_target_lang="fr", translation_cache=False,
+    )
+    waits = []
+    sleep = asyncio.sleep
+
+    async def record_wait(delay):
+        waits.append(delay)
+        await sleep(delay)
+
+    monkeypatch.setattr("dala.utils.llm.asyncio.sleep", record_wait)
+    with aioresponses() as mock:
+        mock.post(endpoint, status=429, payload={"error": {"details": [{"retryDelay": "0.05s"}]}})
+        mock.post(endpoint, payload={"candidates": [{"content": {"parts": [
+            {"text": '[{"id":"0","text":"Bonjour"}]'},
+        ]}}]})
+        assert await TranslationProcessor.translate_texts(["Hello"], options) == {"Hello": "Bonjour"}
+        assert len(mock.requests[("POST", endpoint)]) == 2
+    assert len(waits) == 1 and 0 < waits[0] <= 0.05
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["llm", "llm-google"])
+async def test_translation_provider_failure_stops_pending_batches(monkeypatch, mode):
+    monkeypatch.setenv("DALA_TRANSLATION_CONCURRENCY", "2")
+    monkeypatch.setattr("dala.core.translation.batched_texts", lambda texts: ([text] for text in texts))
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    google_calls = []
+
+    async def llm(texts, *_):
+        if texts == ["First"]:
+            await started.wait()
+            raise LLMRequestError("gemini request failed (HTTP 503).")
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    async def google(texts, *_):
+        assert cancelled.is_set()
+        google_calls.extend(texts)
+        return {text: f"Translated {text}" for text in texts}
+
+    monkeypatch.setattr("dala.core.translation.translate_with_llm", llm)
+    monkeypatch.setattr("dala.core.translation.translate_google_chunk", google)
+    options = ConversionOptions(translation_provider=mode, translation_target_lang="fr", translation_cache=False)
+    texts = ["First", "Second"]
+    if mode == "llm":
+        with pytest.raises(TranslationError, match="HTTP 503"):
+            await TranslationProcessor.translate_texts(texts, options)
+        assert not google_calls
+    else:
+        assert await TranslationProcessor.translate_texts(texts, options) == {
+            text: f"Translated {text}" for text in texts
+        }
+        assert google_calls == texts
+    assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_google_rate_limit_does_not_retry_or_split_batches(monkeypatch):
+    calls = []
+
+    def limited(self, texts):
+        calls.append(texts)
+        raise TooManyRequests()
+
+    monkeypatch.setattr(GoogleTranslator, "translate_batch", limited)
+    options = ConversionOptions(translation_provider="google", translation_target_lang="fr", translation_cache=False)
+    with pytest.raises(TranslationError, match="Google Translate rate limit"):
+        await TranslationProcessor.translate_texts(["First", "Second"], options)
+    assert calls == [["First", "Second"]]
 
 
 def make_translation_book():
@@ -693,7 +853,7 @@ async def test_llm_translation_retries_and_splits_bad_batch(monkeypatch):
     async def fake_llm(texts, source_lang, target_lang, provider, model, api_key, glossary_terms=None):
         calls.append(list(texts))
         if len(texts) > 1:
-            raise RuntimeError("bad json")
+            raise TranslationError("bad json")
         return {texts[0]: f"ES: {texts[0]}"}
 
     monkeypatch.setenv("DALA_TRANSLATION_CONCURRENCY", "1")

@@ -1,18 +1,20 @@
 import html
+import json
 import re
-from urllib.parse import parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 from bs4 import BeautifulSoup
 from ebooklib import epub
 from pygments.formatters import HtmlFormatter
 from typing import List, Dict, Optional, Any
 
 from .base import BaseDriver
+from ..core.browser import BrowserRecoveryRequired
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter
 )
 from ..core.extractor import ArticleExtractor
 from ..core.image_processor import ImageProcessor
-from ..core.session import fetch_with_retry
+from ..core.session import SourceAccessDenied, fetch_with_retry
 from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html
 
@@ -35,18 +37,43 @@ class RedditDriver(BaseDriver):
                 return None
 
         api_url = self._build_api_url(post_url)
+        browser_url = self._browser_capture_url(post_url)
         log.info(f"Reddit Driver processing: {api_url}")
 
-        payload, final_url = await fetch_with_retry(session, api_url, 'json')
-        if not payload or not isinstance(payload, list) or len(payload) < 2:
-            log.error("Failed to fetch Reddit thread JSON")
-            return None
-
-        post_listing = payload[0].get("data", {}).get("children", [])
-        if not post_listing:
-            log.error("No post data in Reddit response")
-            return None
-        post_data = post_listing[0].get("data", {})
+        denied = None
+        try:
+            payload, _ = await fetch_with_retry(
+                session, api_url, "json", non_retry_statuses={401, 403},
+                report_access_denied=options.browser_challenge_action == "user_browser",
+            )
+        except SourceAccessDenied as exc:
+            denied = exc
+            payload = None
+        post_listing = payload[0].get("data", {}).get("children", []) if isinstance(payload, list) and len(payload) >= 2 else []
+        if post_listing:
+            post_data = post_listing[0].get("data", {})
+            comments_listing = payload[1].get("data", {}).get("children", [])
+        else:
+            capture_options = {
+                "include_article": not options.no_article,
+                "include_comments": not options.no_comments and options.max_depth != 0,
+            }
+            post_data, comments_listing = self.parse_usable_capture(
+                source.html, post_url, **capture_options,
+            )
+            if not post_data and browser_url != source.url:
+                post_data, comments_listing = self.parse_usable_capture(
+                    source.captured_html_for(browser_url), browser_url, **capture_options,
+                )
+            if not post_data and source.html:
+                log.warning("Captured Reddit page for %s had no readable thread (%d chars)", source.url, len(source.html))
+            if post_data:
+                log.info("Using captured Reddit thread data for %s", source.url)
+            elif denied:
+                raise BrowserRecoveryRequired(browser_url, f"Reddit JSON HTTP {denied.status}", "reddit") from denied
+            else:
+                log.error("Could not read Reddit thread JSON or captured HTML for %s", source.url)
+                return None
 
         # Handle crossposts: if it's a crosspost, use the original post's data
         if post_data.get("crosspost_parent_list"):
@@ -64,7 +91,11 @@ class RedditDriver(BaseDriver):
 
         if not options.no_article:
             selftext_html = post_data.get("selftext_html")
-            link_url = post_data.get("url")
+            link_url = self._content_url(post_data.get("url"), post_url)
+            video_url = post_data.get("video_url")
+            if not video_url and link_url and urlparse(link_url).hostname == "v.redd.it":
+                video_url = link_url
+            preview_image = post_data.get("preview_image")
             article_html = ""
             chapter_title = title
             is_image_link = link_url and re.search(r'\.(jpe?g|png|webp|gif)(\?|$)', link_url, re.IGNORECASE)
@@ -93,12 +124,22 @@ class RedditDriver(BaseDriver):
                 context_html = f"<p><strong>Reddit Link:</strong> <a href=\"{source.url}\">{source.url}</a></p>"
                 meta_html = ArticleExtractor.build_meta_block(link_url, {"author": None, "date": None, "sitename": urlparse(link_url).netloc}, context=context_html)
                 article_html = f"{meta_html}<hr/>{article_html}"
+            elif video_url or preview_image:
+                if preview_image and not options.no_images:
+                    soup = BeautifulSoup("", "html.parser")
+                    soup.append(soup.new_tag("img", src=preview_image, alt=title))
+                    await ImageProcessor.process_images(session, soup, source.url, assets, options=options)
+                    article_html = str(soup)
+                target = video_url or link_url or source.url
+                label = "Open Reddit video" if video_url else "Open Reddit media"
+                article_html += f'<p><a href="{html.escape(target, quote=True)}">{label}</a></p>'
             elif link_url and not self.is_post_host(urlparse(link_url).hostname or ""):
                 browser_options = ArticleExtractor.browser_options_from_conversion_options(options)
                 art_data = await ArticleExtractor.get_article_content(
                     session,
                     link_url,
                     force_archive=options.archive,
+                    raw_html=source.captured_html_for(link_url),
                     profile=context.profile,
                     browser_options=browser_options,
                     include_pdf_images=not options.no_images,
@@ -125,17 +166,17 @@ class RedditDriver(BaseDriver):
                     article_html = f"{meta_html}<hr/>{article_html}"
                 else:
                     article_html = f"<p>Original link: <a href=\"{link_url}\">{link_url}</a></p>"
-            else:
-                article_html = f"<p>Original thread: <a href=\"{source.url}\">{source.url}</a></p>"
+            elif link_url:
+                safe_link = html.escape(link_url, quote=True)
+                article_html = f'<p><a href="{safe_link}">Open Reddit post media</a></p>'
 
-            final_art_html = ArticleExtractor.build_article_html(chapter_title, article_html)
-
-            art_chap = Chapter(title=chapter_title, filename="article.xhtml", content_html=final_art_html, uid=f"reddit_art_{post_id}", is_article=True)
-            chapters.append(art_chap)
+            if article_html:
+                final_art_html = ArticleExtractor.build_article_html(chapter_title, article_html)
+                art_chap = Chapter(title=chapter_title, filename="article.xhtml", content_html=final_art_html, uid=f"reddit_art_{post_id}", is_article=True)
+                chapters.append(art_chap)
 
         com_chap = None
         if not options.no_comments:
-            comments_listing = payload[1].get("data", {}).get("children", [])
             normalized = self._normalize_comments(comments_listing, options.max_depth)
             enriched_roots = _enrich_comment_tree(normalized)
 
@@ -178,7 +219,163 @@ class RedditDriver(BaseDriver):
             toc_links = [epub.Link(com_chap.filename, "Reddit Comments", com_chap.uid)]
 
         desc = f"Reddit thread r/{subreddit}" if subreddit else "Reddit thread"
+        if not chapters:
+            log.warning("Reddit source has no requested post content or readable comments: %s", source.url)
+            return None
         return BookData(title=title, author=author, uid=f"urn:reddit:{post_id}", language='en', description=desc, source_url=source.url, chapters=chapters, images=assets, toc_structure=toc_links)
+
+    @classmethod
+    def parse_usable_capture(
+        cls, raw_html: Optional[str], url: str, *, include_article: bool = True, include_comments: bool = True,
+    ) -> tuple[dict, list]:
+        post, comments = cls._parse_captured_thread(raw_html, url)
+        has_article = any(post.get(field) for field in ("selftext_html", "url", "video_url", "preview_image"))
+        if (include_article and has_article) or (include_comments and comments):
+            return post, comments
+        return {}, []
+
+    @staticmethod
+    def _browser_capture_url(url: str) -> str:
+        parsed = urlparse(url)
+        if parsed.hostname == "old.reddit.com" and re.search(r"/comments/[^/]+", parsed.path):
+            return parsed._replace(scheme="https", netloc="www.reddit.com", fragment="").geturl()
+        return url
+
+    @staticmethod
+    def _content_url(value: Optional[str], post_url: str) -> Optional[str]:
+        if not value:
+            return None
+        try:
+            resolved = urljoin(post_url, value.strip())
+            target = urlparse(resolved)
+        except ValueError:
+            return None
+        thread = urlparse(post_url)
+        if target.scheme not in {"https", "http"} or not target.hostname:
+            return None
+        if target.hostname == thread.hostname and target.path.rstrip("/") == thread.path.rstrip("/"):
+            return None
+        if RedditDriver.is_post_host(target.hostname) and RedditDriver.is_post_host(thread.hostname):
+            match = r"/comments/([^/]+)"
+            target_id = re.search(match, target.path)
+            thread_id = re.search(match, thread.path)
+            if target_id and thread_id and target_id[1] == thread_id[1]:
+                return None
+        return resolved
+
+    @staticmethod
+    def _parse_listing_json(raw: str) -> Optional[tuple[dict, list]]:
+        """Parse a thread .json body fetched by the extension with the user's session."""
+        text = raw.lstrip()
+        if not text.startswith("["):
+            return None
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(payload, list) or len(payload) < 2:
+            return {}, []
+        try:
+            posts = payload[0].get("data", {}).get("children", [])
+            comments = payload[1].get("data", {}).get("children", [])
+        except AttributeError:
+            return {}, []
+        post = posts[0].get("data", {}) if posts and isinstance(posts[0], dict) else {}
+        if not isinstance(post, dict) or not post.get("title"):
+            return {}, []
+        return post, comments if isinstance(comments, list) else []
+
+    @classmethod
+    def _parse_captured_thread(cls, raw_html: Optional[str], post_url: str) -> tuple[dict, list]:
+        if not raw_html:
+            return {}, []
+        listing = cls._parse_listing_json(raw_html)
+        if listing is not None:
+            return listing
+        soup = BeautifulSoup(raw_html, "html.parser")
+        for node in soup.select("script, style, template, iframe, object, embed, form"):
+            node.decompose()
+        for node in soup.find_all(True):
+            for attr, value in list(node.attrs.items()):
+                if attr.startswith("on") or (
+                    attr in {"href", "src", "xlink:href"}
+                    and isinstance(value, str)
+                    and re.match(r"\s*(?:javascript|vbscript|data):", value, re.IGNORECASE)
+                ):
+                    del node[attr]
+
+        post = soup.select_one("shreddit-post, .sitetable > .thing.link")
+        if not post:
+            return {}, []
+        modern = post.name == "shreddit-post"
+        title_node = post.select_one("h1, a.title")
+        title = post.get("post-title") or (title_node.get_text(" ", strip=True) if title_node else "")
+        if not title:
+            return {}, []
+        author = post.get("author") or post.get("data-author")
+        body = post.select_one('[slot="text-body"], .usertext-body .md')
+        title_link = post.select_one("a.title[href], a[slot='title'][href]")
+        url = next(filter(None, (
+            cls._content_url(value, post_url) for value in
+            (post.get("content-href"), post.get("data-url"), title_link.get("href") if title_link else None)
+        )), None)
+        media = post
+        expando = post.select_one(".expando[data-cachedhtml]")
+        if expando and expando.get("data-cachedhtml"):
+            media = BeautifulSoup(expando["data-cachedhtml"], "html.parser")
+        player = media.select_one("video, shreddit-player, reddit-video-player")
+        video_url = None
+        preview_image = None
+        if player:
+            file = player.select_one("source[src]")
+            video_url = cls._content_url(player.get("src") or (file.get("src") if file else None), post_url)
+            preview_image = cls._content_url(player.get("poster") or player.get("preview"), post_url)
+        if player and not preview_image:
+            thumbnail = media.select_one("img.preview[src], a.thumbnail > img[src]")
+            preview_image = cls._content_url(thumbnail.get("src") if thumbnail else None, post_url)
+        if not url:
+            photo = media.select_one("img.preview[src], img[slot='post-media'][src], faceplate-img[slot='post-media'][src]")
+            url = cls._content_url(photo.get("src") if photo else None, post_url)
+
+        has_body = body and (body.get_text(strip=True) or body.select_one("img[src]"))
+        post_data = {
+            "id": (post.get("data-fullname") or post.get("id") or "").removeprefix("thing_").removeprefix("t3_"),
+            "title": title,
+            "author": author,
+            "subreddit": post.get("subreddit-name") or post.get("data-subreddit"),
+            "selftext_html": html.escape(body.decode_contents()) if has_body else None,
+            "url": url,
+            "video_url": video_url,
+            "preview_image": preview_image,
+        }
+
+        comments = []
+        by_node = {}
+        selector = "shreddit-comment" if modern else ".commentarea .thing.comment"
+        for node in soup.select(selector):
+            if modern:
+                body = node.select_one('[slot="comment"]')
+                if body and body.find_parent("shreddit-comment") is not node:
+                    body = None
+                parent = node.find_parent("shreddit-comment")
+            else:
+                entry = node.find(class_="entry", recursive=False)
+                body = entry.select_one(".usertext-body .md") if entry else None
+                parent = node.find_parent(class_="comment")
+            # Hidden or deleted comment shells can still have readable replies.
+            siblings = by_node.get(id(parent), comments)
+            if not body or not body.get_text(strip=True):
+                by_node[id(node)] = siblings
+                continue
+            replies = []
+            siblings.append({"kind": "t1", "data": {
+                "id": (node.get("thingid") or node.get("data-fullname") or "").removeprefix("t1_"),
+                "author": node.get("author") or node.get("data-author"),
+                "body_html": html.escape(body.decode_contents()),
+                "replies": {"data": {"children": replies}},
+            }})
+            by_node[id(node)] = replies
+        return post_data, comments
 
     def _build_api_url(self, url: str) -> str:
         parsed = urlparse(url)

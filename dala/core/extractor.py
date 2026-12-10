@@ -4,6 +4,7 @@ import html as html_lib
 import json
 import os
 import re
+import aiohttp
 import trafilatura
 from bs4 import BeautifulSoup, Comment, Tag
 from datetime import datetime, timezone
@@ -12,10 +13,19 @@ from typing import Optional
 from yarl import URL
 
 from ..models import log, ARCHIVE_ORG_API_BASE, SiteProfile
-from .browser import DEFAULT_BROWSER_PROFILE_DIR, BrowserChallengeError, BrowserFetchError, BrowserFetchOptions, detect_browser_challenge, fetch_rendered_source, resolve_browser_extension_path
-from .session import fetch_with_retry
+from .browser import (
+    DEFAULT_BROWSER_PROFILE_DIR, BrowserAccessDenied, BrowserChallengeError, BrowserFetchError,
+    BrowserFetchOptions, BrowserRecoveryRequired, detect_browser_challenge, fetch_rendered_source,
+    resolve_browser_extension_path,
+)
+from .session import SourceAccessDenied, fetch_with_retry
 from .image_layout import normalize_image_layout
 from .pdf_input import extract_pdf_article, is_pdf_response
+
+
+class ArchiveUnreachable(RuntimeError):
+    """A Wayback snapshot exists but its host could not be reached."""
+
 
 class ArticleExtractor:
     VISIBLE_AUTHOR_SELECTORS = [
@@ -157,6 +167,7 @@ class ArticleExtractor:
             wait_until=getattr(options, "browser_wait_until", "load") or "load",
             settle_ms=getattr(options, "browser_settle_ms", 1000),
             challenge_action=getattr(options, "browser_challenge_action", "archive"),
+            prefer_http=True,
         )
 
     @staticmethod
@@ -786,7 +797,14 @@ class ArticleExtractor:
         if force_archive:
             snap_url = await ArticleExtractor.get_wayback_url(session, url)
             if snap_url:
-                raw_html, final_url = await fetch_with_retry(session, snap_url, 'article')
+                try:
+                    raw_html, final_url = await fetch_with_retry(
+                        session, snap_url, 'article', max_retries=2, raise_connection_error=True,
+                    )
+                except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+                    log.warning("Wayback snapshot found for %s, but its host is unreachable.", url)
+                    result["archive_unreachable"] = True
+                    return result
                 if raw_html:
                     if isinstance(raw_html, bytes):
                         extracted = await loop.run_in_executor(None, extract_pdf_article, raw_html, url, include_pdf_images, pdf_image_options)
@@ -801,13 +819,35 @@ class ArticleExtractor:
         browser_attempted = False
         fallback_extracted = None
         article_response = None
+        blocked = None
+        user_browser = bool(browser_options and browser_options.challenge_action == "user_browser")
+
+        async def fetch_live():
+            nonlocal blocked
+            try:
+                return await fetch_with_retry(
+                    session, url, 'article', non_retry_statuses={401, 403}, max_retries=1,
+                    report_access_denied=user_browser,
+                )
+            except SourceAccessDenied as exc:
+                blocked = f"HTTP {exc.status}"
+                log.warning("%s", exc)
+                return None, url
+
         if browser_options and not raw_html:
             # An extensionless URL may redirect to a PDF. Sniff the response
             # before attempting a browser viewer; reuse HTML if rendering fails.
-            article_response = await fetch_with_retry(session, url, 'article', non_retry_statuses={403}, max_retries=1)
+            article_response = await fetch_live()
             article_body, article_url = article_response
             if isinstance(article_body, bytes):
                 return await loop.run_in_executor(None, extract_pdf_article, article_body, article_url or url, include_pdf_images, pdf_image_options)
+            if browser_options.prefer_http and article_body and not detect_browser_challenge(article_body):
+                extracted = await loop.run_in_executor(None, ArticleExtractor.extract_from_html, article_body, url, profile)
+                if extracted['success'] and not extracted.get('is_paywall'):
+                    result.update(extracted)
+                    result['raw_html_for_metadata'] = article_body
+                    result['source_url'] = article_url or url
+                    return result
             browser_attempted = True
             try:
                 log.info(f"Fetching rendered source with browser for {url}")
@@ -834,11 +874,13 @@ class ArticleExtractor:
                     raise
                 ArticleExtractor._log_browser_challenge_archive_fallback(url, e.marker)
             except BrowserFetchError as e:
+                if isinstance(e, BrowserAccessDenied):
+                    blocked = f"Browser HTTP {e.status}"
                 log.warning(f"Browser fetch failed for {url}: {e}")
 
         # Treat 403 as non-retryable to fast-fail to archive fallback
         if article_response is None:
-            article_response = await fetch_with_retry(session, url, 'article', non_retry_statuses={403}, max_retries=1)
+            article_response = await fetch_live()
         raw_html, final_url = article_response
 
         if not raw_html:
@@ -875,7 +917,7 @@ class ArticleExtractor:
                      result['source_url'] = final_url or url
                      return result
 
-        if browser_options and not browser_attempted and not raw_html and not force_archive:
+        if browser_options and not browser_attempted:
             try:
                 log.info(f"Live extraction failed. Trying browser fallback for {url}")
                 rendered = await fetch_rendered_source(url, browser_options)
@@ -900,6 +942,8 @@ class ArticleExtractor:
                     raise
                 ArticleExtractor._log_browser_challenge_archive_fallback(url, e.marker)
             except BrowserFetchError as e:
+                if isinstance(e, BrowserAccessDenied):
+                    blocked = f"Browser HTTP {e.status}"
                 log.warning(f"Browser fallback failed for {url}: {e}")
 
         log.warning(f"Live fetch failed. Trying archive...")
@@ -914,5 +958,8 @@ class ArticleExtractor:
             result['success'] = True
             result['raw_html_for_metadata'] = raw_html
             return result
+
+        if user_browser and blocked:
+            raise BrowserRecoveryRequired(url, blocked)
         
         return archive_result

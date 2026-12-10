@@ -269,6 +269,7 @@ async def test_current_chrome_extension_popup_loads_and_updates_queue(tmp_path, 
                 assert not await page.locator("#date-options").evaluate("el => el.open")
                 assert not await page.locator("#forum-options").evaluate("el => el.open")
                 assert not await page.locator("#translation-options").evaluate("el => el.open")
+                assert not await page.locator("#translation-indicator").is_visible()
                 await page.click("#date-options summary")
                 await page.click("#forum-options summary")
                 await page.click("#translation-options summary")
@@ -276,7 +277,12 @@ async def test_current_chrome_extension_popup_loads_and_updates_queue(tmp_path, 
                 assert await page.locator("#forum-options").evaluate("el => el.open")
                 assert await page.locator("#translation-options").evaluate("el => el.open")
                 await page.check("#opt-translate")
+                assert await page.locator("#translation-indicator").is_visible()
                 await page.fill("#opt-translation-target", "es")
+                assert await page.locator("#translation-indicator").text_content() == "Translation on · Spanish"
+                await page.uncheck("#opt-translate")
+                assert not await page.locator("#translation-indicator").is_visible()
+                await page.check("#opt-translate")
                 assert await page.locator("#translation-language-list option").count() >= 80
                 assert await page.locator("#translation-language-list option[value='pt-BR']").count() == 1
                 assert await page.locator("#translation-language-list option[value='zh-TW']").count() == 1
@@ -429,3 +435,26 @@ async def test_current_chrome_extension_popup_loads_and_updates_queue(tmp_path, 
                 await context.close()
     except Exception as exc:
         _skip_if_playwright_unavailable(exc)
+
+
+def test_extensions_fetch_reddit_json_in_browser_before_opening_a_tab():
+    root = Path(_extension_path()).parent
+    for folder in ("extension_chrome", "firefox_extension"):
+        source = (root / folder / "background.js").read_text(encoding="utf-8")
+        assert 'pending.capture_kind === "reddit" && !state.jsonTried' in source
+        assert 'credentials: "include"' in source
+        assert '"old.reddit.com"' in source
+
+
+@pytest.mark.parametrize("directory", ["extension_chrome", "firefox_extension"])
+def test_queue_uses_listed_headline_instead_of_comment_count_link_text(directory):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for extension helper tests")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run([node, str(root / "tests/queue_link_title_extension.cjs"), directory], cwd=root, check=True, timeout=10)
+    source = (root / directory / "background.js").read_text(encoding="utf-8")
+    assert "addToQueue(target.url, await resolveContextLinkTitle(tab, target))" in source

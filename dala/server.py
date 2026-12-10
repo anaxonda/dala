@@ -47,15 +47,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from . import cli as core_main
-from dala.models import ConversionOptions, Source, log, normalize_image_preset
+from dala.models import BookData, ConversionOptions, Source, log, normalize_image_preset
 from dala.core.session import get_session
 from dala.core.writer import (
     OutputWriteError,
     default_output_filename,
     output_format_info,
+    prepare_book_for_output,
     write_output_book,
 )
-from dala.core.translation import TranslationCache, TranslationError, TranslationProcessor
+from dala.core.translation import TranslationCache, TranslationError, TranslationProcessor, translation_concurrency
 from dala.utils.llm import DEFAULT_LLM_MODELS, LLM_MODEL_PRESETS, infer_llm_provider
 from dala.core.image_budget import assert_image_budget
 from dala.core.discovery import DiscoveryError, discover_posts_for_sources
@@ -63,6 +64,7 @@ from dala.core.browser import (
     DEFAULT_BPC_EXTENSION_PATH,
     DEFAULT_BROWSER_PROFILE_DIR,
     BrowserChallengeError,
+    BrowserRecoveryRequired,
     BrowserFetchOptions,
     browser_executable_exists,
     detect_browser_challenge,
@@ -710,8 +712,12 @@ async def run_conversion_job(
     discovery_title = None
     source_timings: List[Tuple[str, int, bool, Optional[str]]] = []
     record = await _get_job(job_id) if job_id else None
+    translation_tasks: Dict[str, asyncio.Task] = {}
+    translation_failures: Dict[str, int] = {}
+    batch_slots = {provider: asyncio.Semaphore(translation_concurrency(provider)) for provider in ("llm", "google")}
+    source_slots = asyncio.Semaphore(2)
 
-    async def source_state_cb(url: str, stage: str) -> None:
+    async def set_source_state(url: str, stage: str) -> None:
         if not record:
             return
         previous = record.source_states.get(url, {})
@@ -725,15 +731,47 @@ async def run_conversion_job(
             record.current_url = url
         await job_state.persist_job(record)
 
-    async def checkpoint_book(source, book):
-        if not record:
-            return
-        record.cached_books[source.url] = book
-        try:
-            await asyncio.to_thread(job_store.save_book, record.job_id, source.url, book)
-            await job_state.persist_job(record)
-        except (OSError, TypeError, ValueError) as exc:
-            log.warning(f"Could not checkpoint article {source.url}: {exc}")
+    async def source_state_cb(url: str, stage: str) -> None:
+        if stage != "completed" or url not in translation_tasks:
+            await set_source_state(url, stage)
+
+    async def translate_source(book: BookData):
+        async with source_slots:
+            _raise_if_cancelled(is_cancelled)
+            started = time.perf_counter()
+            await set_source_state(book.source_url, "translating")
+            try:
+                prepared = await asyncio.to_thread(prepare_book_for_output, book, options)
+                translated = await TranslationProcessor.translate_book(prepared, options, batch_slots=batch_slots)
+            except TranslationError as exc:
+                log.warning("Translation failed for %s: %s", book.source_url, exc)
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                translation_failures[book.source_url] = elapsed_ms
+                if record:
+                    record.failed_source_details.append({
+                        "url": book.source_url, "ms": elapsed_ms, "error_type": "TranslationError",
+                    })
+                await set_source_state(book.source_url, "skipped")
+                return None, False, exc
+            await set_source_state(book.source_url, "completed")
+            return translated, translated is not prepared, None
+
+    def queue_translation(book: BookData) -> asyncio.Task:
+        if book.source_url not in translation_tasks:
+            translation_tasks[book.source_url] = asyncio.create_task(translate_source(book))
+        return translation_tasks[book.source_url]
+
+    async def source_extracted(source: Source, book: BookData) -> None:
+        if record:
+            record.cached_books[source.url] = book
+            try:
+                await asyncio.to_thread(job_store.save_book, record.job_id, source.url, book)
+                await job_state.persist_job(record)
+            except (OSError, TypeError, ValueError) as exc:
+                log.warning(f"Could not checkpoint article {source.url}: {exc}")
+        if options.translation_enabled and total_sources > 1:
+            await set_source_state(source.url, "waiting_processing")
+            queue_translation(book)
 
     _timing_log(
         run_id,
@@ -757,34 +795,54 @@ async def run_conversion_job(
             error_type=error_type,
         )
 
-    async def recover_source(source: Source, challenge: BrowserChallengeError):
+    async def recover_source(source: Source, challenge: BrowserChallengeError, seen=frozenset()):
+        target = challenge.url
+        parsed = urlparse(target)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        if target in seen:
+            return None
+        if total_sources == 1 and target == source.url and not isinstance(challenge, BrowserRecoveryRequired):
+            # Preserve the existing standalone verification flow for an interactive challenge.
+            raise challenge
         if not record or req.browser_challenge_action != "user_browser" or not req.browser_recovery_timeout_seconds:
             return None
         recovery_id = uuid4().hex
         recovery = job_state.SourceRecovery(
             recovery_id=recovery_id,
-            url=source.url,
+            url=target,
             expires_at=time.time() + req.browser_recovery_timeout_seconds,
             marker=challenge.marker,
             future=asyncio.get_running_loop().create_future(),
-            include_cookies=bool(source.cookies),
+            include_cookies=target == source.url and bool(source.cookies),
+            capture_kind=challenge.capture_kind,
         )
         record.source_recoveries[recovery_id] = recovery
         await source_state_cb(source.url, "waiting_verification")
-        _timing_log(run_id, "source_recovery_wait", url=source.url, expires_at=recovery.expires_at)
+        _timing_log(
+            run_id, "source_recovery_wait", url=source.url, capture_url=target, expires_at=recovery.expires_at,
+        )
 
         try:
             captured = await asyncio.wait_for(recovery.future, timeout=req.browser_recovery_timeout_seconds)
             recovery.captured = True
             await source_state_cb(source.url, "processing_recovered")
-            replacement_source = replace(
-                source, html=captured.html, cookies=captured.cookies or source.cookies,
-                assets=captured.assets or source.assets,
-            )
+            if target == source.url and challenge.capture_kind != "forum":
+                replacement_source = replace(
+                    source, html=captured.html, cookies=captured.cookies or source.cookies,
+                    assets=captured.assets or source.assets,
+                )
+            else:
+                page = {"url": target, "html": captured.html, "page": challenge.capture_page}
+                replacement_source = replace(source, page_htmls=[page, *(source.page_htmls or [])])
+
+            async def recover_next(next_source: Source, next_challenge: BrowserChallengeError):
+                return await recover_source(next_source, next_challenge, seen | {target})
+
             # Captured HTML comes from the user's tab; do not launch a second browser.
             books = await core_main.process_urls(
                 [replacement_source], replace(options, browser_fallback=False), session,
-                source_state_callback=source_state_cb,
+                source_state_callback=source_state_cb, challenge_callback=recover_next,
             )
             return books[0] if books else None
         except asyncio.TimeoutError:
@@ -829,10 +887,12 @@ async def run_conversion_job(
                 for source in core_sources:
                     record.source_states[source.url] = {"stage": "queued", "started_at": time.time(), "stage_started_at": time.time()}
                 recovery_kwargs.update(
-                    source_state_callback=source_state_cb, book_callback=checkpoint_book,
+                    source_state_callback=source_state_cb,
                     cached_books=record.cached_books, finish_event=record.finish_event,
                 )
-            if job_id and total_sources > 1 and options.browser_challenge_action == "user_browser":
+            if record or (options.translation_enabled and total_sources > 1):
+                recovery_kwargs["book_callback"] = source_extracted
+            if job_id and options.browser_challenge_action == "user_browser":
                 recovery_kwargs["challenge_callback"] = recover_source
             processed_books = await core_main.process_urls(
                 core_sources,
@@ -856,11 +916,29 @@ async def run_conversion_job(
         if not processed_books:
             raise ValueError("No content could be extracted.")
 
+        write_options = options
+        translated_bundle = False
+        if options.translation_enabled and total_sources > 1:
+            results = await asyncio.gather(*(queue_translation(book) for book in processed_books))
+            source_timings[:] = [
+                (url, duration + translation_failures[url], False, "TranslationError") if url in translation_failures
+                else (url, duration, success, error)
+                for url, duration, success, error in source_timings
+            ]
+            processed_books = [book for book, _, _ in results if book is not None]
+            if not processed_books:
+                raise TranslationError(f"No source completed translation. {results[-1][2]}")
+            processed_count = len(processed_books)
+            translated_bundle = any(translated for _, translated, _ in results)
+            write_options = replace(options, translation_enabled=False)
+
         stage_started_at = time.perf_counter()
         if len(processed_books) > 1:
             title = req.bundle_title or discovery_title or f"Bundle_{len(processed_books)}_Articles"
             author = req.bundle_author or "Web to EPUB"
             final_book = core_main.create_bundle(processed_books, title, author)
+            if translated_bundle and options.translation_target_lang:
+                final_book.language = options.translation_target_lang
             bundle_mode = "bundle"
         else:
             final_book = processed_books[0]
@@ -895,7 +973,7 @@ async def run_conversion_job(
             tmp_path = tmp.name
 
         stage_started_at = time.perf_counter()
-        await write_output_book(final_book, tmp_path, options)
+        await write_output_book(final_book, tmp_path, write_options)
         _timing_log(
             run_id,
             "stage_done",
@@ -1011,6 +1089,11 @@ async def run_conversion_job(
             failed_source_details=failed_source_details,
         )
         raise
+    finally:
+        for task in translation_tasks.values():
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*translation_tasks.values(), return_exceptions=True)
 
 @app.post("/helper/extract-links")
 async def extract_links(req: ScanRequest):
@@ -1665,15 +1748,23 @@ async def finish_job_available(job_id: str):
 
 
 @app.post("/jobs/{job_id}/retry", response_model=JobSubmitResponse)
-async def retry_job_sources(job_id: str):
+async def retry_job_sources(job_id: str, without_translation: bool = False):
     old = await _get_job(job_id)
     if not old:
         raise HTTPException(status_code=404, detail="Job not found.")
     if old.status not in {"completed", "failed", "cancelled", "interrupted"} or not old.request:
         raise HTTPException(status_code=409, detail="The job is still active or has no saved request.")
-    job = await _create_job(total_sources=len(old.request.sources))
-    job.request = old.request.model_copy(deep=True)
-    job.cached_books = dict(old.cached_books)
+    request = old.request.model_copy(deep=True)
+    if without_translation:
+        if not old.cached_books:
+            raise HTTPException(status_code=409, detail="No saved articles are available to export.")
+        request.translation_enabled = False
+        request.sources = [source for source in request.sources if source.url in old.cached_books]
+        if not request.sources:
+            raise HTTPException(status_code=409, detail="No saved articles are available to export.")
+    job = await _create_job(total_sources=len(request.sources))
+    job.request = request
+    job.cached_books = {source.url: old.cached_books[source.url] for source in request.sources if source.url in old.cached_books}
     # Copy checkpoints before starting so a restart during retry retains prior successes.
     for url, book in job.cached_books.items():
         try:
@@ -1717,10 +1808,30 @@ async def capture_recovered_source(job_id: str, recovery_id: str, captured: Sour
         raise HTTPException(status_code=400, detail="Capture URL does not match the pending source.")
     if not captured.html or detect_browser_challenge(captured.html):
         raise HTTPException(status_code=422, detail="The page still needs verification or has no content.")
-    from dala.core.extractor import ArticleExtractor
-    extracted = await asyncio.to_thread(ArticleExtractor.extract_from_html, captured.html, captured.url)
-    if not extracted["success"] and not ArticleExtractor._paywall_fallback_has_content(extracted):
-        raise HTTPException(status_code=422, detail="The page does not yet contain readable article content.")
+    if recovery.capture_kind == "reddit":
+        from dala.drivers.reddit import RedditDriver
+        request = job.request
+        post, _ = await asyncio.to_thread(
+            RedditDriver.parse_usable_capture, captured.html, captured.url,
+            include_article=not (request and request.no_article),
+            include_comments=not (request and (request.no_comments or request.max_depth == 0)),
+        )
+        readable = bool(post)
+    elif recovery.capture_kind == "forum":
+        from dala.drivers.forum import ForumDriver
+        from bs4 import BeautifulSoup
+        readable = bool(await asyncio.to_thread(
+            lambda: ForumDriver()._extract_posts(BeautifulSoup(captured.html, "lxml")),
+        ))
+    elif recovery.capture_kind == "youtube_transcript":
+        from dala.drivers.youtube import YouTubeDriver
+        readable = bool(await asyncio.to_thread(YouTubeDriver.parse_browser_transcript, captured.html))
+    else:
+        from dala.core.extractor import ArticleExtractor
+        extracted = await asyncio.to_thread(ArticleExtractor.extract_from_html, captured.html, captured.url)
+        readable = extracted["success"] or ArticleExtractor._paywall_fallback_has_content(extracted)
+    if not readable:
+        raise HTTPException(status_code=422, detail="The page does not yet contain readable source content.")
     # Validation can overlap timeout, cancellation, or another capture.
     if recovery.future.done() or time.time() >= recovery.expires_at or job.cancel_event.is_set():
         raise HTTPException(status_code=409, detail="Source recovery has expired or was cancelled.")

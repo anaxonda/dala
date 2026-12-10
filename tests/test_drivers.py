@@ -8,10 +8,14 @@ from io import BytesIO
 from unittest.mock import AsyncMock, patch, MagicMock
 from aioresponses import aioresponses
 from bs4 import BeautifulSoup
-from dala.core.browser import BrowserChallengeError, BrowserFetchOptions, BrowserFetchResult
+from dala.core.browser import (
+    BrowserAccessDenied, BrowserChallengeError, BrowserFetchError, BrowserFetchOptions,
+    BrowserFetchResult, BrowserRecoveryRequired,
+)
 from dala.core.dispatcher import DriverDispatcher
 from dala.core.extractor import ArticleExtractor
 from dala.core.image_processor import ImageProcessor
+from dala.core.session import SourceAccessDenied
 from dala.drivers.forum import ForumDriver
 from dala.drivers.generic import GenericDriver
 from dala.drivers.wordpress import WordPressDriver
@@ -646,6 +650,124 @@ async def test_article_extractor_uses_browser_fallback_before_archive(monkeypatc
     assert data["title"] == "Rendered Article"
     assert "Full rendered content" in data["html"]
     assert calls == {"browser": 1, "archive": 0}
+
+
+@pytest.mark.asyncio
+async def test_article_extractor_skips_automatic_browser_for_readable_http(monkeypatch):
+    url = "https://example.com/readable"
+    page = "<html><head><title>Readable</title></head><body><article><p>Readable HTTP content.</p></article></body></html>"
+
+    async def fetch(session, target_url, *args, **kwargs):
+        assert target_url == url
+        return page, url
+
+    async def browser_fetch(*args):
+        pytest.fail("Readable HTTP article should not enter the browser queue")
+
+    monkeypatch.setattr("dala.core.extractor.fetch_with_retry", fetch)
+    monkeypatch.setattr("dala.core.extractor.fetch_rendered_source", browser_fetch)
+    article = await ArticleExtractor.get_article_content(
+        object(), url, browser_options=BrowserFetchOptions(prefer_http=True),
+    )
+    assert article["success"]
+    assert "Readable HTTP content." in article["html"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "http_status,browser_error,archive_works,opens_tab",
+    [
+        (403, BrowserFetchError("Browser queue timed out"), False, True),
+        (None, BrowserFetchError("Browser queue timed out"), False, False),
+        (None, BrowserAccessDenied(403, "https://example.com/blocked"), False, True),
+        (403, BrowserFetchError("Browser queue timed out"), True, False),
+    ],
+)
+async def test_article_browser_handoff_requires_unresolved_access_denial(
+    monkeypatch, http_status, browser_error, archive_works, opens_tab,
+):
+    url = "https://example.com/blocked"
+    snapshot = f"https://web.archive.org/web/20261130000000/{url}"
+
+    async def fetch(session, target_url, *args, **kwargs):
+        if target_url == snapshot:
+            return "<html><body><article><p>Readable snapshot.</p></article></body></html>", snapshot
+        assert kwargs["report_access_denied"]
+        if http_status:
+            raise SourceAccessDenied(http_status, target_url)
+        return None, target_url
+
+    monkeypatch.setattr("dala.core.extractor.fetch_with_retry", fetch)
+    monkeypatch.setattr("dala.core.extractor.fetch_rendered_source", AsyncMock(side_effect=browser_error))
+    monkeypatch.setattr(ArticleExtractor, "_requests_fetch", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(ArticleExtractor, "get_wayback_url", AsyncMock(return_value=snapshot if archive_works else None))
+    browser_options = BrowserFetchOptions(challenge_action="user_browser", prefer_http=True)
+    if opens_tab:
+        with pytest.raises(BrowserRecoveryRequired) as exc:
+            await ArticleExtractor.get_article_content(object(), url, browser_options=browser_options)
+        assert exc.value.url == url
+    else:
+        result = await ArticleExtractor.get_article_content(object(), url, browser_options=browser_options)
+        assert result["success"] is archive_works
+
+
+@pytest.mark.asyncio
+async def test_forum_opens_only_the_blocked_page_and_uses_its_capture(monkeypatch):
+    url = "https://example.com/threads/thread.1/"
+    subpage = f"{url}page-2"
+    capture = """<article class="message message--post" id="post-2">
+        <div class="message-body"><div class="bbWrapper">Recovered second post.</div></div>
+        </article>"""
+
+    async def fetch(session, target_url, *args, **kwargs):
+        assert target_url == subpage
+        assert kwargs["report_access_denied"]
+        raise SourceAccessDenied(403, target_url)
+
+    monkeypatch.setattr("dala.drivers.forum.fetch_with_retry", fetch)
+    context = ConversionContext(None, ConversionOptions(
+        no_images=True, page_spec=[2], browser_challenge_action="user_browser",
+    ))
+    with pytest.raises(BrowserRecoveryRequired) as exc:
+        await ForumDriver().prepare_book_data(context, Source(url=url))
+    assert (exc.value.url, exc.value.capture_kind, exc.value.capture_page) == (subpage, "forum", 2)
+    book = await ForumDriver().prepare_book_data(context, Source(
+        url=url, page_htmls=[{"url": subpage, "page": 2, "html": capture}],
+    ))
+    assert any("Recovered second post." in chapter.content_html for chapter in book.chapters)
+
+
+def test_youtube_parses_open_transcript_with_timestamps():
+    capture = """<ytd-transcript-segment-renderer>
+      <div class="segment-timestamp">0:03</div><yt-formatted-string class="segment-text">First line.</yt-formatted-string>
+    </ytd-transcript-segment-renderer><transcript-segment-view-model>
+      <div class="ytwTranscriptSegmentViewModelTimestamp">0:10</div><span role="text">Second line.</span>
+    </transcript-segment-view-model>"""
+    assert YouTubeDriver.parse_browser_transcript(capture) == [
+        {"start": 3, "duration": 7, "text": "First line."},
+        {"start": 10, "duration": 0, "text": "Second line."},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_generic_distinguishes_unreachable_wayback_snapshot(monkeypatch):
+    url = "https://example.com/article"
+    snapshot = f"https://web.archive.org/web/20261130000000/{url}"
+
+    async def lookup(*args):
+        return snapshot
+
+    async def fetch(session, target_url, *args, **kwargs):
+        assert target_url == snapshot
+        assert kwargs["raise_connection_error"]
+        raise aiohttp.ClientConnectionError("connection failed")
+
+    from dala.core.extractor import ArchiveUnreachable
+
+    monkeypatch.setattr(ArticleExtractor, "get_wayback_url", lookup)
+    monkeypatch.setattr("dala.core.extractor.fetch_with_retry", fetch)
+    with pytest.raises(ArchiveUnreachable):
+        await GenericDriver().prepare_book_data(ConversionContext(None, ConversionOptions(archive=True)), Source(url=url))
 
 
 @pytest.mark.asyncio

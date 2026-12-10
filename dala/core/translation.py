@@ -3,6 +3,7 @@ import hashlib
 import html
 import json
 import os
+import random
 import re
 import sqlite3
 from dataclasses import dataclass, replace
@@ -13,11 +14,18 @@ from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
 from ..models import BookData, Chapter, ConversionOptions, log
-from ..utils.llm import LLMHelper
+from ..utils.llm import (
+    LLMHelper, LLMRateLimitError, LLMRequestError, LLMTransientError,
+    MAX_LLM_RATE_LIMIT_WAIT_SECONDS,
+)
 
 
 class TranslationError(RuntimeError):
     """Raised when requested translation cannot complete."""
+
+
+class GoogleTranslationRateLimit(TranslationError):
+    """Raised when Google Translate rejects requests with HTTP 429."""
 
 
 TRANSLATABLE_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "li", "figcaption", "div"}
@@ -50,8 +58,9 @@ ALWAYS_SKIP_CLASSES = {
     "dala-translation",
     "dala-translation-pair",
 }
-MAX_BATCH_ITEMS = 20
+MAX_BATCH_ITEMS = 48
 MAX_BATCH_CHARS = 9000
+MAX_LLM_BATCH_ATTEMPTS = 3
 DEFAULT_LLM_TRANSLATION_CONCURRENCY = 3
 DEFAULT_GOOGLE_TRANSLATE_CHUNK_SIZE = 5
 DEFAULT_GOOGLE_TRANSLATE_CONCURRENCY = 5
@@ -114,7 +123,7 @@ def normalize_translation_display(value: Optional[str]) -> str:
 
 def normalize_translation_provider(value: Optional[str]) -> str:
     provider = (value or "llm").strip().lower()
-    if provider not in {"llm", "google"}:
+    if provider not in {"llm", "google", "llm-google"}:
         raise TranslationError(f"Unsupported translation provider: {value}")
     return provider
 
@@ -289,6 +298,12 @@ def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(maximum, value))
 
 
+def translation_concurrency(provider: str) -> int:
+    if provider == "llm":
+        return env_int("DALA_TRANSLATION_CONCURRENCY", DEFAULT_LLM_TRANSLATION_CONCURRENCY, 1, 6)
+    return env_int("DALA_GOOGLE_TRANSLATE_CONCURRENCY", DEFAULT_GOOGLE_TRANSLATE_CONCURRENCY, 1, 5)
+
+
 def chunked_texts(texts: Sequence[str], size: int) -> Iterable[List[str]]:
     for idx in range(0, len(texts), size):
         yield list(texts[idx:idx + size])
@@ -383,6 +398,7 @@ async def translate_with_llm(
         api_key,
         provider=provider,
         request_options={
+            "raise_provider_errors": True,
             "gemini_generation_config": {
                 "temperature": 0,
                 "response_mime_type": "application/json",
@@ -409,6 +425,8 @@ async def translate_with_llm(
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
         raise TranslationError("LLM translation did not return valid JSON.") from exc
+    if not isinstance(parsed, list):
+        raise TranslationError("LLM translation did not return a JSON array.")
     by_id = {
         str(item.get("id")): str(item.get("text") or "").strip()
         for item in parsed
@@ -428,6 +446,7 @@ async def translate_with_google(texts: Sequence[str], source_lang: str, target_l
         return {}
     try:
         from deep_translator import GoogleTranslator
+        from deep_translator.exceptions import TooManyRequests
     except ImportError as exc:
         raise TranslationError(
             "Google translation requires deep-translator. Install dependencies with `uv sync`."
@@ -439,6 +458,8 @@ async def translate_with_google(texts: Sequence[str], source_lang: str, target_l
 
     try:
         translated = await asyncio.to_thread(_translate)
+    except TooManyRequests as exc:
+        raise GoogleTranslationRateLimit("Google Translate rate limit (HTTP 429). Try again later.") from exc
     except Exception as exc:
         raise TranslationError(f"Google translation failed: {exc}") from exc
     if len(translated) != len(texts):
@@ -596,8 +617,11 @@ class TranslationProcessor:
         texts: Sequence[str],
         options: ConversionOptions,
         progress_callback: Optional[Callable[[int, int], None]] = None,
+        *,
+        batch_slots: Optional[Dict[str, asyncio.Semaphore]] = None,
     ) -> Dict[str, str]:
-        provider = normalize_translation_provider(options.translation_provider)
+        mode = normalize_translation_provider(options.translation_provider)
+        provider = "llm" if mode == "llm-google" else mode
         source_lang = options.translation_source_lang or "auto"
         target_lang = options.translation_target_lang
         if not target_lang:
@@ -623,11 +647,10 @@ class TranslationProcessor:
             log.info("Translation cache satisfied %d/%d text blocks using %s.", processed, len(unique_texts), provider)
             return translations
 
-        llm_concurrency = env_int("DALA_TRANSLATION_CONCURRENCY", DEFAULT_LLM_TRANSLATION_CONCURRENCY, 1, 6)
         google_chunk_size = env_int("DALA_GOOGLE_TRANSLATE_CHUNK_SIZE", DEFAULT_GOOGLE_TRANSLATE_CHUNK_SIZE, 1, 50)
-        google_concurrency = env_int("DALA_GOOGLE_TRANSLATE_CONCURRENCY", DEFAULT_GOOGLE_TRANSLATE_CONCURRENCY, 1, 5)
         batches = list(batched_texts(missing)) if provider == "llm" else list(chunked_texts(missing, google_chunk_size))
-        concurrency = llm_concurrency if provider == "llm" else google_concurrency
+        concurrency = translation_concurrency(provider)
+        semaphore = batch_slots[provider] if batch_slots is not None else asyncio.Semaphore(concurrency)
         log.info(
             "Translating %d uncached text blocks using %s in %d batches at concurrency %d.",
             len(missing),
@@ -656,11 +679,31 @@ class TranslationProcessor:
                 for source, protected in protected_by_source.items()
             }
 
+        async def translate_batch_with_provider_retry(batch: Sequence[str]) -> Dict[str, str]:
+            rate_limit_retried = False
+            for attempt in range(1, MAX_LLM_BATCH_ATTEMPTS + 1):
+                try:
+                    async with semaphore:
+                        return await translate_batch_once(batch)
+                except LLMRateLimitError as exc:
+                    if rate_limit_retried or attempt == MAX_LLM_BATCH_ATTEMPTS or exc.delay > MAX_LLM_RATE_LIMIT_WAIT_SECONDS:
+                        raise
+                    rate_limit_retried = True
+                    log.warning("%s Waiting for the provider cooldown.", exc)
+                except LLMTransientError as exc:
+                    if attempt == MAX_LLM_BATCH_ATTEMPTS:
+                        raise
+                    delay = 2 ** (attempt - 1) + random.uniform(0, 0.5)
+                    log.warning("%s Retrying translation batch in %.1fs (attempt %d/%d).", exc, delay, attempt + 1, MAX_LLM_BATCH_ATTEMPTS)
+                    await asyncio.sleep(delay)
+
         async def translate_batch_with_fallback(batch: Sequence[str], depth: int = 0) -> Dict[str, str]:
             started = asyncio.get_running_loop().time()
             try:
-                result = await translate_batch_once(batch)
-            except Exception as first_exc:
+                result = await translate_batch_with_provider_retry(batch)
+            except GoogleTranslationRateLimit:
+                raise
+            except TranslationError as first_exc:
                 log.warning(
                     "Translation batch failed (%s, %d items, depth %d); retrying once: %s",
                     provider,
@@ -669,8 +712,10 @@ class TranslationProcessor:
                     first_exc,
                 )
                 try:
-                    result = await translate_batch_once(batch)
-                except Exception as second_exc:
+                    result = await translate_batch_with_provider_retry(batch)
+                except GoogleTranslationRateLimit:
+                    raise
+                except TranslationError as second_exc:
                     if len(batch) <= 1:
                         raise
                     midpoint = len(batch) // 2
@@ -681,10 +726,8 @@ class TranslationProcessor:
                         depth,
                         second_exc,
                     )
-                    left, right = await asyncio.gather(
-                        translate_batch_with_fallback(batch[:midpoint], depth + 1),
-                        translate_batch_with_fallback(batch[midpoint:], depth + 1),
-                    )
+                    left = await translate_batch_with_fallback(batch[:midpoint], depth + 1)
+                    right = await translate_batch_with_fallback(batch[midpoint:], depth + 1)
                     return {**left, **right}
             duration_ms = int((asyncio.get_running_loop().time() - started) * 1000)
             log.info(
@@ -696,22 +739,48 @@ class TranslationProcessor:
             )
             return result
 
-        semaphore = asyncio.Semaphore(concurrency)
+        pending_batches = iter(batches)
 
-        async def translate_guarded(batch: Sequence[str]) -> Dict[str, str]:
-            async with semaphore:
-                return await translate_batch_with_fallback(batch)
+        async def translate_pending_batches() -> None:
+            nonlocal processed
+            for batch in pending_batches:
+                restored_result = await translate_batch_with_fallback(batch)
+                translations.update(restored_result)
+                if cache:
+                    cache.set_many(provider, provider_model, source_lang, target_lang, restored_result)
+                processed += len(restored_result)
+                log.info("Translated %d/%d text blocks using %s.", processed, len(unique_texts), provider)
+                if progress_callback:
+                    progress_callback(processed, len(unique_texts))
 
-        tasks = [asyncio.create_task(translate_guarded(batch)) for batch in batches]
-        for task in asyncio.as_completed(tasks):
-            restored_result = await task
-            translations.update(restored_result)
-            if cache:
-                cache.set_many(provider, provider_model, source_lang, target_lang, restored_result)
-            processed += len(restored_result)
-            log.info("Translated %d/%d text blocks using %s.", processed, len(unique_texts), provider)
-            if progress_callback:
-                progress_callback(processed, len(unique_texts))
+        tasks = [asyncio.create_task(translate_pending_batches()) for _ in range(min(concurrency, len(batches)))]
+        try:
+            try:
+                await asyncio.gather(*tasks)
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        except (LLMRequestError, TranslationError) as exc:
+            if mode != "llm-google":
+                if isinstance(exc, LLMRequestError):
+                    raise TranslationError(str(exc)) from exc
+                raise
+            log.warning("LLM translation failed. Falling back to Google Translate: %s", exc)
+            remaining = [text for text in missing if text not in translations]
+
+            def fallback_progress(done: int, total: int) -> None:
+                nonlocal processed
+                processed = len(unique_texts) - total + done
+                if progress_callback:
+                    progress_callback(processed, len(unique_texts))
+
+            translations.update(await TranslationProcessor.translate_texts(
+                remaining, replace(options, translation_provider="google"), fallback_progress, batch_slots=batch_slots,
+            ))
+            if progress_callback and processed < len(unique_texts):
+                progress_callback(len(unique_texts), len(unique_texts))
         return translations
 
     @staticmethod
@@ -720,7 +789,12 @@ class TranslationProcessor:
         return translated.get(normalized_source_text(text), "")
 
     @staticmethod
-    async def translate_book(book_data: BookData, options: Optional[ConversionOptions]) -> BookData:
+    async def translate_book(
+        book_data: BookData,
+        options: Optional[ConversionOptions],
+        *,
+        batch_slots: Optional[Dict[str, asyncio.Semaphore]] = None,
+    ) -> BookData:
         if not options or not getattr(options, "translation_enabled", False):
             return book_data
         display = normalize_translation_display(options.translation_display)
@@ -757,7 +831,8 @@ class TranslationProcessor:
         if display == "replace" and normalized_source_text(book_data.title):
             all_texts.append(book_data.title)
 
-        translations = await TranslationProcessor.translate_texts(all_texts, options)
+        translate_kwargs = {"batch_slots": batch_slots} if batch_slots is not None else {}
+        translations = await TranslationProcessor.translate_texts(all_texts, options, **translate_kwargs)
         target_lang = options.translation_target_lang or ""
         source_lang = options.translation_source_lang or "auto"
         translated_chapters = list(book_data.chapters)

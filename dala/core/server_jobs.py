@@ -36,6 +36,7 @@ class SourceRecovery:
     future: asyncio.Future
     captured: bool = False
     include_cookies: bool = False
+    capture_kind: str = "article"
 
     def to_public(self) -> Dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class SourceRecovery:
             "marker": self.marker,
             "captured": self.captured,
             "include_cookies": self.include_cookies,
+            "capture_kind": self.capture_kind,
         }
 
 
@@ -101,11 +103,18 @@ class JobRecord:
             "user_browser_url": self.user_browser_url,
             "source_recoveries": [item.to_public() for item in self.source_recoveries.values()],
             "source_states": [{**item, "url": url, "elapsed_seconds": max(0, item.get("finished_at", time.time()) - item["started_at"])} for url, item in self.source_states.items()],
-            "successful_sources": len(self.cached_books),
+            "successful_sources": len(self.cached_books) - len({
+                item["url"] for item in self.failed_source_details
+                if item.get("error_type") == "TranslationError" and item.get("url") in self.cached_books
+            }),
             "media_warnings": [warning for book in self.cached_books.values() for warning in book.media_warnings],
             "skipped_sources": len(self.failed_source_details),
             "finish_requested": self.finish_event.is_set(),
             "can_finish": self.status in {"running", "discovering"} and bool(self.cached_books),
+            "can_export_untranslated": (
+                self.status in {"failed", "cancelled", "interrupted"}
+                and bool(self.cached_books and self.request and self.request.translation_enabled)
+            ),
             "can_retry": self.status in {"completed", "failed", "cancelled", "interrupted"} and bool(self.request) and (self.status != "completed" or bool(self.failed_source_details) or len(self.cached_books) < self.total_sources),
         }
 

@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -7,6 +8,7 @@ from dala import cli, server
 from dala.core.browser import BrowserChallengeError
 from dala.core.dispatcher import DriverDispatcher
 from dala.core.extractor import ArticleExtractor
+from dala.core.translation import TranslationError, TranslationProcessor
 from dala.models import BookData, Chapter, ConversionOptions, Source
 
 
@@ -16,6 +18,180 @@ def make_book(url):
         description="", source_url=url,
         chapters=[Chapter(title="Article", filename="article.xhtml", content_html="<p>Content</p>", uid=url, is_article=True)],
     )
+
+
+@pytest.mark.asyncio
+async def test_reddit_recovery_waits_for_more_than_a_title():
+    url = "https://old.reddit.com/r/test/comments/abc/post/"
+    record = await server._create_job(1)
+    record.status = "running"
+    future = asyncio.get_running_loop().create_future()
+    recovery = server.job_state.SourceRecovery(
+        recovery_id="reddit", url=url, expires_at=time.time() + 2,
+        marker="Reddit JSON HTTP 403", future=future, capture_kind="reddit",
+    )
+    record.source_recoveries[recovery.recovery_id] = recovery
+    title_only = """<shreddit-post post-title="Reddit post" content-href="/r/test/comments/abc/post/"></shreddit-post>"""
+    try:
+        with pytest.raises(HTTPException) as rejected:
+            await server.capture_recovered_source(
+                record.job_id, recovery.recovery_id, server.SourceItem(url=url, html=title_only),
+            )
+        assert rejected.value.status_code == 422
+        assert not future.done()
+
+        capture = title_only + '<shreddit-comment><div><p slot="comment">A readable comment.</p></div></shreddit-comment>'
+        result = await server.capture_recovered_source(
+            record.job_id, recovery.recovery_id, server.SourceItem(url=url, html=capture),
+        )
+        assert result["accepted"] is True
+        assert future.result().html == capture
+    finally:
+        server.JOBS.pop(record.job_id, None)
+        if not future.done():
+            future.cancel()
+
+
+@pytest.mark.asyncio
+async def test_reddit_recovery_accepts_thread_json_from_extension():
+    import json
+    url = "https://www.reddit.com/r/test/comments/abc/post/"
+    record = await server._create_job(1)
+    record.status = "running"
+    future = asyncio.get_running_loop().create_future()
+    recovery = server.job_state.SourceRecovery(
+        recovery_id="reddit-json", url=url, expires_at=time.time() + 2,
+        marker="Reddit JSON HTTP 403", future=future, capture_kind="reddit",
+    )
+    record.source_recoveries[recovery.recovery_id] = recovery
+    body = json.dumps([
+        {"data": {"children": [{"kind": "t3", "data": {"id": "abc", "title": "T", "selftext_html": "&lt;p&gt;x&lt;/p&gt;"}}]}},
+        {"data": {"children": []}},
+    ])
+    try:
+        result = await server.capture_recovered_source(
+            record.job_id, recovery.recovery_id, server.SourceItem(url=url, html=body),
+        )
+        assert result["accepted"] is True
+        assert future.result().html == body
+    finally:
+        server.JOBS.pop(record.job_id, None)
+        if not future.done():
+            future.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_translation_starts_during_extraction_and_stops_on_job_cancel(monkeypatch, cancel):
+    first = "https://example.com/first"
+    second = "https://example.com/second"
+    extraction_started = asyncio.Event()
+    translation_started = asyncio.Event()
+    translation_stopped = asyncio.Event()
+    release = asyncio.Event()
+    output = []
+
+    class Driver:
+        async def prepare_book_data(self, context, source):
+            if source.url == second:
+                extraction_started.set()
+                await release.wait()
+            book = make_book(source.url)
+            book.chapters[0].content_html = f"<p>{book.title} source text</p>"
+            return book
+
+    async def translate(texts, options, **kwargs):
+        if "first source text" in texts:
+            translation_started.set()
+            try:
+                await release.wait()
+            finally:
+                translation_stopped.set()
+        return {text: f"Translated {text}" for text in texts}
+
+    async def write(book, path, options):
+        assert not options.translation_enabled
+        output.append(book)
+
+    monkeypatch.setattr(DriverDispatcher, "get_driver", lambda *args: Driver())
+    monkeypatch.setattr(TranslationProcessor, "translate_texts", translate)
+    monkeypatch.setattr(server, "write_output_book", write)
+    monkeypatch.setattr(server, "_save_server_copy", lambda *args: False)
+    request = server.ConversionRequest(
+        sources=[server.SourceItem(url=url) for url in (first, second)],
+        translation_enabled=True, translation_target_lang="fr",
+    )
+    task = asyncio.create_task(server.run_conversion_job(request))
+    result = None
+    try:
+        await asyncio.wait_for(extraction_started.wait(), 2)
+        await asyncio.wait_for(translation_started.wait(), 2)
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+            assert translation_stopped.is_set()
+            assert not output
+        else:
+            release.set()
+            result = await asyncio.wait_for(task, 2)
+            assert result.processed_sources == 2
+            assert ["Translated first source text" in chapter.content_html for chapter in output[0].chapters] == [True, False]
+            assert "Translated second source text" in output[0].chapters[1].content_html
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if result:
+            from pathlib import Path
+            Path(result.tmp_path).unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("all_require_translation", [False, True])
+async def test_failed_translations_are_skipped_without_exporting_originals(monkeypatch, all_require_translation):
+    urls = ["https://example.com/blocked", "https://example.com/other"]
+
+    class Driver:
+        async def prepare_book_data(self, context, source):
+            book = make_book(source.url)
+            needs_translation = all_require_translation or source.url == urls[0]
+            book.chapters[0].content_html = "<p>Needs translation.</p>" if needs_translation else "<pre>Code sample</pre>"
+            return book
+
+    async def translate(*args, **kwargs):
+        raise TranslationError("Provider quota exhausted.")
+
+    written = []
+
+    async def write(book, path, options):
+        assert not options.translation_enabled
+        written.append(book)
+
+    monkeypatch.setattr(DriverDispatcher, "get_driver", lambda *args: Driver())
+    monkeypatch.setattr(TranslationProcessor, "translate_texts", translate)
+    monkeypatch.setattr(server, "write_output_book", write)
+    monkeypatch.setattr(server, "_save_server_copy", lambda *args: False)
+    request = server.ConversionRequest(
+        sources=[server.SourceItem(url=url) for url in urls],
+        translation_enabled=True, translation_target_lang="fr",
+    )
+    if all_require_translation:
+        with pytest.raises(TranslationError, match="No source completed translation"):
+            await server.run_conversion_job(request)
+        assert not written
+        return
+
+    result = await server.run_conversion_job(request)
+    try:
+        assert result.processed_sources == 1
+        assert [book.source_url for book in written] == [urls[1]]
+        failed = server.job_state.LAST_CONVERSION_STATE["failed_source_details"]
+        assert [(item["url"], item["error_type"]) for item in failed] == [(urls[0], "TranslationError")]
+    finally:
+        from pathlib import Path
+        Path(result.tmp_path).unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio
@@ -82,11 +258,15 @@ async def test_recovery_releases_source_slot_and_keeps_order(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recover', [True, False])
-async def test_server_bundle_capture_or_timeout(monkeypatch, recover):
+@pytest.mark.parametrize('linked', [True, False])
+async def test_server_bundle_capture_or_timeout(monkeypatch, recover, linked):
+    source_url = 'https://example.com/challenge'
+    challenge_url = 'https://linked.example.com/article' if linked else source_url
+
     class Driver:
         async def prepare_book_data(self, context, source):
-            if source.url.endswith('/challenge') and not source.html:
-                raise BrowserChallengeError(source.url, "verification required")
+            if source.url == source_url and not source.captured_html_for(challenge_url):
+                raise BrowserChallengeError(challenge_url, "verification required")
             return make_book(source.url)
 
     written = []
@@ -101,7 +281,7 @@ async def test_server_bundle_capture_or_timeout(monkeypatch, recover):
     job = await server._create_job(2)
     job.status = 'running'
     request = server.ConversionRequest(
-        sources=[server.SourceItem(url='https://example.com/challenge'), server.SourceItem(url='https://example.com/other')],
+        sources=[server.SourceItem(url=source_url), server.SourceItem(url='https://example.com/other')],
         browser_challenge_action='user_browser', browser_recovery_timeout_seconds=1 if recover else 0.05,
     )
     task = asyncio.create_task(server.run_conversion_job(request, job_id=job.job_id))
@@ -113,6 +293,7 @@ async def test_server_bundle_capture_or_timeout(monkeypatch, recover):
             await asyncio.sleep(0.001)
         assert job.source_recoveries
         pending = next(iter(job.source_recoveries.values()))
+        assert pending.url == challenge_url
         if recover:
             with pytest.raises(HTTPException) as missing_html:
                 await server.capture_recovered_source(job.job_id, pending.recovery_id, server.SourceItem(url=pending.url))
@@ -126,6 +307,9 @@ async def test_server_bundle_capture_or_timeout(monkeypatch, recover):
             assert accepted['accepted']
         result = await asyncio.wait_for(task, 2)
         assert result.processed_sources == (2 if recover else 1)
+        assert (source_url in job.cached_books) is recover
+        if linked:
+            assert challenge_url not in job.cached_books
         assert not job.source_recoveries
         state = server.job_state.LAST_CONVERSION_STATE
         assert state['failed_sources'] == (0 if recover else 1)
@@ -271,6 +455,8 @@ async def test_checkpoints_restore_and_retry_without_refetching_successes(monkey
     old.request = server.ConversionRequest(
         sources=[server.SourceItem(url='https://example.com/good', cookies={'session': 'secret-cookie'}, html='secret-html'), server.SourceItem(url='https://example.com/retry')],
         llm_api_key='secret-api-key',
+        translation_enabled=True,
+        translation_target_lang='fr',
     )
     book = make_book('https://example.com/good')
     book.images = [ImageAsset(uid='image', filename='image.jpg', media_type='image/jpeg', content=b'image-bytes', original_url='https://example.com/image.jpg')]
@@ -285,6 +471,7 @@ async def test_checkpoints_restore_and_retry_without_refetching_successes(monkey
     restored = server.JOBS[old.job_id]
     assert restored.status == 'interrupted'
     assert restored.to_public()['can_retry']
+    assert restored.to_public()['can_export_untranslated']
     assert restored.cached_books[book.source_url].images[0].content == b'image-bytes'
     assert restored.cached_books[book.source_url].toc_structure[0][0].title == 'Article'
     called = []
@@ -301,9 +488,18 @@ async def test_checkpoints_restore_and_retry_without_refetching_successes(monkey
     monkeypatch.setattr(DriverDispatcher, 'get_driver', lambda *args: Driver())
     monkeypatch.setattr(server, 'write_output_book', write)
     monkeypatch.setattr(server, '_save_server_copy', lambda *args: False)
+    async def keep_translation(book, options, **kwargs):
+        return book
+    monkeypatch.setattr(TranslationProcessor, 'translate_book', keep_translation)
+    export_result = await server.retry_job_sources(old.job_id, without_translation=True)
+    exported = server.JOBS[export_result.job_id]
     result = await server.retry_job_sources(old.job_id)
     retried = server.JOBS[result.job_id]
     try:
+        await asyncio.wait_for(exported.task, 2)
+        assert exported.status == 'completed'
+        assert exported.request.translation_enabled is False
+        assert [source.url for source in exported.request.sources] == [book.source_url]
         await asyncio.wait_for(retried.task, 2)
         assert retried.status == 'completed'
         assert set(retried.cached_books) == {book.source_url, 'https://example.com/retry'}
@@ -312,7 +508,10 @@ async def test_checkpoints_restore_and_retry_without_refetching_successes(monkey
         from pathlib import Path
         if retried.output_path:
             Path(retried.output_path).unlink(missing_ok=True)
+        if exported.output_path:
+            Path(exported.output_path).unlink(missing_ok=True)
         server.JOBS.pop(old.job_id, None)
+        server.JOBS.pop(exported.job_id, None)
         server.JOBS.pop(retried.job_id, None)
 
 

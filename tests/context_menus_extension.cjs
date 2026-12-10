@@ -11,6 +11,8 @@ async function exercise(directory, namespace) {
     const runtime = {onStartup: {listeners: [], addListener(fn) {this.listeners.push(fn);}}};
     const clicked = {listeners: [], addListener(fn) {this.listeners.push(fn);}};
     const menus = {
+        // Only Firefox's menus API has a tab-strip context.
+        ...(namespace === 'menus' ? {ContextType: {TAB: 'tab'}} : {}),
         onClicked: clicked,
         update: async (id, props) => {
             if (!registry.has(id)) throw new Error('Menu not found');
@@ -55,6 +57,7 @@ async function exercise(directory, namespace) {
         for (const kind of ['page', 'link', 'selection', 'image', 'video', 'audio', 'frame', 'editable']) {
             assert(menu.contexts.includes(kind), `${menu.id} must support ${kind}`);
         }
+        assert.equal(menu.contexts.includes('tab'), namespace === 'menus', `${menu.id} tab-strip context`);
     }
     await Promise.all([context.ensureContextMenus(), context.ensureContextMenus()]);
     assert.equal(calls.created, 3, 'Do not duplicate menus on worker wakeup');
@@ -98,6 +101,12 @@ async function exercise(directory, namespace) {
     await click({menuItemId: 'add-to-queue', linkUrl: 'javascript:alert(1)'}, tabs[0]);
     await click({menuItemId: 'add-to-queue'}, tabs[2]);
     assert.equal(calls.queued.length, length);
+
+    // Right-clicking a background tab in the tab strip targets that tab, not the active one.
+    await click({menuItemId: 'add-to-queue', pageUrl: tabs[0].url}, tabs[1]);
+    assert.deepEqual(calls.queued.at(-1), {url: tabs[1].url, title: 'Other page'});
+    await click({menuItemId: 'download-page', pageUrl: tabs[0].url}, tabs[1]);
+    assert.deepEqual(calls.downloaded.at(-1), {url: tabs[1].url, tabId: 8});
 }
 
 async function checkChromeShim(directory) {

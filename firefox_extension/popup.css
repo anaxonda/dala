@@ -10,6 +10,15 @@ body { width: 340px; font-family: system-ui, sans-serif; margin: 0; background: 
 }
 .tab-btn.active { color: #fff; border-bottom-color: #e85a4f; }
 
+.translation-indicator {
+    padding: 6px 15px;
+    border-bottom: 1px solid #b5cde4;
+    background: #e7f1fb;
+    color: #19456b;
+    font-size: 12px;
+    font-weight: 600;
+}
+
 /* SERVER STATUS DOT */
 .status-dot {
     width: 8px; height: 8px; border-radius: 50%;

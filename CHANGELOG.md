@@ -1,5 +1,34 @@
 # Changelog
 
+## v2.4.12
+
+### Reddit
+
+- Download Reddit threads while Reddit blocks logged-out server requests. The extension reads the thread with your logged-in browser session in the background, so no Reddit tab needs to be open. Stay logged in to Reddit in that browser.
+- Fall back to an open thread tab on old, new, or www Reddit, and read old and new Reddit page captures, including video posts.
+
+### Browser extensions
+
+- Firefox: right-click a tab in the tab strip to queue or download it.
+- Queue the real headline instead of link text such as "33 comments" when adding Hacker News or Reddit discussion links from a listing.
+- Rename **Open challenged pages in browser** to **Open blocked pages in browser**. Pages that return HTTP 401/403, forum pages, and YouTube transcripts can now wait for a capture from your browser.
+- Show a banner while translation is on, and add **Export without translation** when a translated bundle fails.
+
+### Translation
+
+- Add the `llm-google` provider (**LLM with Google Translate fallback**).
+- Wait for LLM provider rate-limit cooldowns up to two minutes, retry temporary provider errors, and stop on Google Translate rate limits instead of retrying every batch.
+
+### Extraction
+
+- Use plain HTTP results first when headless browser fallback is enabled and the page is readable.
+- Report unreachable Wayback snapshot hosts separately from other failures.
+- Reuse captured pages for Hacker News linked articles and YouTube metadata.
+
+### Release assets
+
+- Align the Python package and both browser extensions at 2.4.12. Release assets include the Chrome ZIP, AMO-signed Firefox XPI, and installer bundle.
+
 ## v2.4.10
 
 ### LLM settings

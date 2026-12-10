@@ -12,7 +12,7 @@ from .base import BaseDriver
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter, ImageAsset, IMAGE_DIR_IN_EPUB
 )
-from ..core.extractor import ArticleExtractor
+from ..core.extractor import ArchiveUnreachable, ArticleExtractor
 from ..core.image_processor import ImageProcessor
 from ..core.session import fetch_with_retry
 from ..utils.llm import LLMHelper
@@ -251,6 +251,8 @@ class GenericDriver(BaseDriver):
             pdf_image_options=options,
         )
         if not data['success']:
+            if data.get('archive_unreachable'):
+                raise ArchiveUnreachable(f"Could not connect to the Wayback snapshot host for {url}")
             log.error(f"Failed to fetch content for {url}")
             return None
 

@@ -15,7 +15,8 @@ from ..models import (
 )
 from ..core.image_processor import ForumImageProcessor
 from ..core.extractor import ArticleExtractor
-from ..core.session import fetch_with_retry
+from ..core.browser import BrowserRecoveryRequired, detect_browser_challenge
+from ..core.session import SourceAccessDenied, fetch_with_retry
 from ..utils.llm import LLMHelper
 
 class ForumDriver(BaseDriver):
@@ -105,7 +106,13 @@ class ForumDriver(BaseDriver):
                 final_url = source.url
                 log.info("Using pre-fetched forum HTML content.")
             else:
-                html_content, final_url = await fetch_with_retry(session, page_url, 'text')
+                try:
+                    html_content, final_url = await fetch_with_retry(
+                        session, page_url, 'text',
+                        report_access_denied=options.browser_challenge_action == "user_browser",
+                    )
+                except SourceAccessDenied as exc:
+                    raise BrowserRecoveryRequired(page_url, f"HTTP {exc.status}", "forum", page) from exc
             if not html_content:
                 if target_pages:
                     log.warning(f"Page {page} missing.")
@@ -113,6 +120,10 @@ class ForumDriver(BaseDriver):
                 else:
                     break
             final_url = final_url or page_url
+            if options.browser_challenge_action == "user_browser":
+                marker = detect_browser_challenge(html_content)
+                if marker:
+                    raise BrowserRecoveryRequired(page_url, marker, "forum", page)
             page_key = urldefrag(final_url).url
             if page_key in seen_urls:
                 log.info(f"Final URL for page {page} already seen. Stopping to avoid loop: {final_url}")
