@@ -1,0 +1,10 @@
+{
+  "driver": "RedditDriver",
+  "url": "https://www.reddit.com/r/FieldNotes/comments/abc123/recording_rainfall/",
+  "responses": {
+    "https://www.reddit.com/r/FieldNotes/comments/abc123/recording_rainfall.json?raw_json=1": {
+      "file": "listing.json",
+      "content_type": "application/json"
+    }
+  }
+}

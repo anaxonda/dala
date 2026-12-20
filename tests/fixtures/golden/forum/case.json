@@ -1,0 +1,11 @@
+{
+  "driver": "ForumDriver",
+  "url": "https://forum.example.org/threads/stream-survey.35/",
+  "html": "page-1.html",
+  "responses": {
+    "https://forum.example.org/threads/stream-survey.35/page-2": {
+      "file": "page-2.html",
+      "content_type": "text/html"
+    }
+  }
+}

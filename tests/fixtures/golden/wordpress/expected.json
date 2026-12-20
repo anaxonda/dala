@@ -1,0 +1,30 @@
+{
+  "metadata": {
+    "title": "Preparing for the spring survey",
+    "creator": "Survey Editor",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "article.xhtml",
+      "title": "Preparing for the spring survey",
+      "body_html": "<h1>Preparing for the spring survey</h1><div class=\"post-meta\"><p><strong>Source:</strong> <a href=\"https://fieldnotes.wordpress.com/2025/03/01/spring-survey/\">fieldnotes.wordpress.com</a></p><p><strong>Author:</strong> Survey Editor | <strong>Date:</strong> 2025-03-01</p></div><hr/><article class=\"post\" id=\"post-17\">\n<header>\n</header>\n<div>\n<p>\n   The stakes went in beside the creek last autumn. This spring the survey team will use the same points so it can compare the depth of the channel across seasons.\n  </p>\n<p>\n   Volunteers should bring a straight ruler and a notebook with numbered pages. Write down the time at each station and check the upstream marker before crossing.\n  </p>\n<p>\n   The\n   <a href=\"https://example.org/station-map\">\n    station map\n   </a>\n   shows an alternative route around the fallen footbridge.\n  </p>\n</div>\n</article>"
+    },
+    {
+      "href": "comments.xhtml",
+      "title": "Comments",
+      "body_html": "<h1>Comments</h1>\n<div class=\"thread-container\">\n<div id=\"c_comment-10\" style=\"margin-bottom: 20px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">Birch</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<span class=\"nav-btn ghost\">↑</span>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<span class=\"nav-btn ghost\">⏭</span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<div class=\"comment-content\">\n<p>Is the northern station open again?</p>\n</div>\n</div>\n<div id=\"c_comment-11\" style=\"border-left: 2px solid #ccc; padding-left: 10px; margin-left: 10px; margin-bottom: 15px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">Survey Editor</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<a class=\"nav-btn\" href=\"#c_comment-10\" title=\"Parent\">↑</a>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<span class=\"nav-btn ghost\">⏭</span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<div class=\"comment-content\">\n<p>Yes, enter from the gravel path.</p>\n</div>\n</div>\n</div>\n</div>\n</div>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "Article",
+      "href": "article.xhtml"
+    },
+    {
+      "title": "Comments",
+      "href": "comments.xhtml"
+    }
+  ],
+  "images": []
+}

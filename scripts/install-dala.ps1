@@ -3,7 +3,7 @@ param(
     [switch]$Browser,
     [switch]$Upgrade,
     [switch]$UpgradeUv,
-    [string]$PackageSpec = $(if ($env:DALA_PACKAGE_SPEC) { $env:DALA_PACKAGE_SPEC } else { "dala" })
+    [string]$PackageSpec = $(if ($env:DALA_PACKAGE_SPEC) { $env:DALA_PACKAGE_SPEC } else { "dala[server]" })
 )
 
 $ErrorActionPreference = "Stop"

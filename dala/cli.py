@@ -22,22 +22,22 @@ from dala.models import (
     GLOBAL_SEMAPHORE, REQUEST_TIMEOUT, normalize_image_preset, sanitize_filename, parse_page_spec
 )
 from dala.core.profiles import ProfileManager
-from dala.core.dispatcher import DriverDispatcher
+from dala.core.conversion import prepare_source_book
 from dala.core.session import get_session, load_cookie_file
+from dala.core.http_transport import store_browser_cookies, using_native_http
 from dala.core.writer import OutputWriteError, default_output_filename, ensure_output_extension, write_output_book
 from dala.core.browser import BrowserChallengeError, BrowserFetchError, BrowserFetchOptions, fetch_rendered_source, validate_browser_options
 from dala.core.image_budget import ImageBudgetExceeded, assert_image_budget, prepare_books_for_bundle
 from dala.core.discovery import DiscoveryError, discover_posts_for_sources
 from dala.core.translation import TranslationCache, TranslationProcessor, TranslationError
 from dala.core.runtime import CURRENT_SOURCE, SourceRuntime
-from dala.core.image_layout import validate_book_media
 
 def _aiohttp_compatible_cookies(cookies: Dict[str, str]) -> Dict[str, str]:
     """Return cookies that Python's SimpleCookie can place in an aiohttp jar.
 
     Browser cookie stores permit names such as ``version`` that SimpleCookie
     reserves for cookie attributes. Keep those cookies available to requests
-    fallbacks via ``_extra_cookies``, but do not let them abort the source (or
+    fallbacks, but do not let them abort the source (or
     an entire bundle) while constructing an aiohttp session.
     """
     compatible = {}
@@ -51,67 +51,6 @@ def _aiohttp_compatible_cookies(cookies: Dict[str, str]) -> Dict[str, str]:
         compatible[name] = value
     return compatible
 
-
-def _dedupe_comment_chapter_identity(book: BookData, chapter) -> None:
-    filenames = {chap.filename for chap in book.chapters}
-    uids = {chap.uid for chap in book.chapters}
-
-    if chapter.filename in filenames:
-        path = Path(chapter.filename)
-        stem = path.stem
-        suffix = path.suffix or ".xhtml"
-        idx = 2
-        while f"{stem}_{idx}{suffix}" in filenames:
-            idx += 1
-        chapter.filename = f"{stem}_{idx}{suffix}"
-
-    if chapter.uid in uids:
-        base = chapter.uid
-        idx = 2
-        while f"{base}_{idx}" in uids:
-            idx += 1
-        chapter.uid = f"{base}_{idx}"
-
-
-def _append_comment_to_toc(book: BookData, chapter, title: str) -> None:
-    link = epub.Link(chapter.filename, title, chapter.uid)
-    article_chapter = next((chap for chap in book.chapters if chap.is_article), None)
-    if not article_chapter:
-        book.toc_structure.append(link)
-        return
-
-    for idx, item in enumerate(book.toc_structure):
-        if isinstance(item, tuple):
-            parent, children = item
-            if getattr(parent, "href", None) == article_chapter.filename:
-                if not any(getattr(child, "href", None) == chapter.filename for child in children):
-                    children.append(link)
-                return
-        elif getattr(item, "href", None) == article_chapter.filename:
-            book.toc_structure[idx] = (item, [link])
-            return
-
-    article_title = article_chapter.toc_title or article_chapter.title or book.title
-    book.toc_structure.append((epub.Link(article_chapter.filename, article_title, article_chapter.uid), [link]))
-
-
-async def _append_hn_comments_if_available(context: ConversionContext, source: Source, book: BookData) -> None:
-    if context.options.no_comments or not context.options.hn_comments:
-        return
-    try:
-        from dala.drivers.hn import HackerNewsDriver
-
-        chapter = await HackerNewsDriver.build_comments_chapter_for_url(context, source.url)
-    except Exception as exc:
-        log.warning(f"HN comment lookup failed for {source.url}: {exc}")
-        return
-    if not chapter:
-        return
-
-    _dedupe_comment_chapter_identity(book, chapter)
-    book.chapters.append(chapter)
-    _append_comment_to_toc(book, chapter, "HN Comments")
-    log.info(f"Added Hacker News comments for {source.url}")
 
 async def process_urls(
     sources: List[Source],
@@ -150,66 +89,32 @@ async def process_urls(
         if isawaitable(maybe):
             await maybe
 
-    def mark_book_saved_at(book: BookData, saved_at: str) -> None:
-        book.extra_metadata["saved_at"] = saved_at
-        has_article = any(chapter.is_article for chapter in book.chapters)
-        for chapter in book.chapters:
-            if chapter.is_article or not has_article:
-                chapter.saved_at = chapter.saved_at or saved_at
-                return
-
     async def process_source(source):
         runtime = SourceRuntime(source.url, GLOBAL_SEMAPHORE, source_state_callback)
         token = CURRENT_SOURCE.set(runtime)
         try:
             await runtime.acquire()
             profile = ProfileManager.get_instance().get_profile(source.url)
-            driver = DriverDispatcher.get_driver(source, profile)
 
             local_session = session
             try:
-                if source.cookies:
+                if source.cookies and using_native_http(session):
                     connector = aiohttp.TCPConnector(
                         resolver=aiohttp.resolver.ThreadedResolver(),
                         ttl_dns_cache=300,
                         family=socket.AF_INET
                     )
                     local_session = aiohttp.ClientSession(
-                        timeout=REQUEST_TIMEOUT,
-                        cookies=_aiohttp_compatible_cookies(source.cookies),
+                        timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
                         connector=connector,
                     )
-                    setattr(local_session, "_extra_cookies", source.cookies)
+                    store_browser_cookies(
+                        local_session, source.url, source.cookies,
+                        jar_cookies=_aiohttp_compatible_cookies(source.cookies),
+                    )
 
                 context = ConversionContext(session=local_session, options=options, profile=profile)
-                book = await driver.prepare_book_data(context, source)
-                if book is None and source.is_forum:
-                    from dala.drivers.forum import ForumDriver
-                    from dala.drivers.generic import GenericDriver
-
-                    if isinstance(driver, ForumDriver):
-                        log.warning(f"Forum driver found no posts for {source.url}; retrying generic extraction.")
-                        generic_source = Source(
-                            url=source.url,
-                            html=source.html,
-                            page_htmls=source.page_htmls,
-                            cookies=source.cookies,
-                            assets=source.assets,
-                            is_forum=False,
-                            published_date=source.published_date,
-                            saved_at=source.saved_at,
-                        )
-                        book = await GenericDriver().prepare_book_data(context, generic_source)
-                if book is not None:
-                    await runtime.report("comments")
-                    await _append_hn_comments_if_available(context, source, book)
-                if book is not None and source.published_date:
-                    book.extra_metadata["published_date"] = source.published_date
-                if book is not None and source.saved_at:
-                    mark_book_saved_at(book, source.saved_at)
-                if book is not None:
-                    validate_book_media(book, options)
-                return book
+                return await prepare_source_book(context, source)
             finally:
                 if local_session is not session:
                     await local_session.close()

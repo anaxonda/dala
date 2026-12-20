@@ -2,7 +2,6 @@ import os
 import io
 import re
 import asyncio
-import aiohttp
 import mimetypes
 import hashlib
 import json
@@ -11,7 +10,6 @@ from urllib.parse import urlparse, parse_qs, urljoin, unquote_to_bytes, parse_qs
 from bs4 import BeautifulSoup, Tag, Comment
 from typing import List, Dict, Optional, Any, Tuple
 from tqdm.asyncio import tqdm_asyncio
-from yarl import URL
 
 try:
     from PIL import Image as PillowImage
@@ -19,14 +17,15 @@ try:
 except ImportError:
     HAS_PILLOW = False
 
+from ..fetch import FetchError, FetchRequest
+from .http_transport import fetch_http
 from ..models import (
     log, IMAGE_DIR_IN_EPUB, MAX_IMAGE_DIMENSION, JPEG_QUALITY,
-    REQUEST_TIMEOUT, IMG_MAX_RETRIES, IMG_RETRY_DELAY, IMAGE_TIMEOUT,
+    REQUEST_TIMEOUT, IMAGE_TIMEOUT,
     IMG_MAX_CANDIDATES, IMG_MAX_PER_IMAGE_SEC,
     ImageAsset, SiteProfile, ConversionOptions, normalize_image_preset,
     normalize_url_for_matching, sanitize_filename
 )
-from .session import fetch_with_retry
 
 IMAGE_CONCURRENCY = int(os.getenv("DALA_IMAGE_CONCURRENCY", "8"))
 FORUM_IMAGE_CONCURRENCY = int(os.getenv("DALA_FORUM_IMAGE_CONCURRENCY", str(IMAGE_CONCURRENCY)))
@@ -111,24 +110,12 @@ class BaseImageProcessor:
     @staticmethod
     async def _requests_fetch(session, target, img_headers, referer):
         try:
-            import requests
-            cookie_dict = {}
-            try:
-                jar = session.cookie_jar.filter_cookies(URL(target))
-                cookie_dict = {k: v.value for k, v in jar.items()}
-            except Exception:
-                pass
-            extra = getattr(session, "_extra_cookies", None)
-            if isinstance(extra, dict):
-                cookie_dict.update(extra)
-            
-            loop = asyncio.get_running_loop()
-            def _do_req():
-                return requests.get(target, headers={**img_headers, "Referer": referer or ""}, cookies=cookie_dict, timeout=20, allow_redirects=True)
-            
-            resp = await loop.run_in_executor(None, _do_req)
-            if resp.content:
-                return resp.headers, resp.content, resp.status_code
+            response = await fetch_http(session, FetchRequest(
+                target, headers={**img_headers, "Referer": referer or ""},
+                timeout=20, fallback=True, read_error_body=True,
+            ))
+            if response.body:
+                return response.headers, response.body, response.status
         except Exception as e:
             log.debug(f"Requests fetch failed for {target}: {e}")
         return None, None, None
@@ -958,7 +945,7 @@ class ImageProcessor(BaseImageProcessor):
             fname = os.path.basename(parsed.path)
             commons_ref = f"https://commons.wikimedia.org/wiki/File:{fname}" if fname else "https://commons.wikimedia.org/wiki/"
             headers = {
-                "User-Agent": "PersonalEpubMaker/1.0 (reading project; contact: epub.research@proton.me)",
+                "User-Agent": "Mozilla/5.0 (compatible; EPUB reader)",
                 "Referer": commons_ref,
                 "Accept": "*/*",
             }
@@ -968,12 +955,12 @@ class ImageProcessor(BaseImageProcessor):
             for tgt in targets:
                 try:
                     log.debug(f"Wikimedia fetch attempt tgt={tgt} referer={headers.get('Referer')}")
-                    async with session.get(tgt, headers=headers, allow_redirects=True, timeout=REQUEST_TIMEOUT) as resp:
-                        if resp.status == 200:
-                            data = await resp.read()
-                            return resp.headers, data, None
-                        else:
-                            log.debug(f"Wikimedia fetch status {resp.status} for {tgt}")
+                    resp = await fetch_http(session, FetchRequest(tgt, headers=headers, timeout=REQUEST_TIMEOUT))
+                    if resp.status == 200:
+                        data = resp.body
+                        return resp.headers, data, None
+                    else:
+                        log.debug(f"Wikimedia fetch status {resp.status} for {tgt}")
                 except Exception as e:
                     log.debug(f"Wikimedia fetch error for {tgt}: {e}")
                     continue
@@ -1005,27 +992,27 @@ class ImageProcessor(BaseImageProcessor):
                 headers = {**image_headers}
                 if ref:
                     headers["Referer"] = ref
-                async with session.get(url, headers=headers, allow_redirects=True, timeout=IMAGE_TIMEOUT) as resp:
-                    if resp.status in {400, 401, 403, 404, 451}:
-                        last_err = f"HTTP {resp.status}"
-                        if attempt_idx == 0:
-                            aiohttp_fail_reason = f"HTTP {resp.status} on first aiohttp attempt"
-                            break
-                        continue
-                    if resp.status >= 400:
-                        last_err = f"HTTP {resp.status}"
-                        if attempt_idx == 0:
-                            aiohttp_fail_reason = f"HTTP {resp.status} on first aiohttp attempt"
-                            break
-                        continue
-                    data = await resp.read()
-                    if data:
-                        return resp.headers, data, None
-                    last_err = "No data"
+                resp = await fetch_http(session, FetchRequest(url, headers=headers, timeout=IMAGE_TIMEOUT))
+                if resp.status in {400, 401, 403, 404, 451}:
+                    last_err = f"HTTP {resp.status}"
                     if attempt_idx == 0:
-                        aiohttp_fail_reason = "No data on first aiohttp attempt"
+                        aiohttp_fail_reason = f"HTTP {resp.status} on first aiohttp attempt"
                         break
-            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    continue
+                if resp.status >= 400:
+                    last_err = f"HTTP {resp.status}"
+                    if attempt_idx == 0:
+                        aiohttp_fail_reason = f"HTTP {resp.status} on first aiohttp attempt"
+                        break
+                    continue
+                data = resp.body
+                if data:
+                    return resp.headers, data, None
+                last_err = "No data"
+                if attempt_idx == 0:
+                    aiohttp_fail_reason = "No data on first aiohttp attempt"
+                    break
+            except (FetchError, asyncio.TimeoutError) as e:
                 last_err = str(e)
                 if attempt_idx == 0: 
                     aiohttp_fail_reason = "ClientError or Timeout on first aiohttp attempt"

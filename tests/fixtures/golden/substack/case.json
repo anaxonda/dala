@@ -1,0 +1,15 @@
+{
+  "driver": "SubstackDriver",
+  "url": "https://letters.example.org/p/city-after-rain",
+  "html": "page.html",
+  "responses": {
+    "https://letters.example.org/api/v1/posts/42/comments?limit=1&sort=new": {
+      "file": "comments-probe.json",
+      "content_type": "application/json"
+    },
+    "https://letters.example.org/api/v1/posts/42/comments?limit=50&offset=0&sort=new": {
+      "file": "comments.json",
+      "content_type": "application/json"
+    }
+  }
+}

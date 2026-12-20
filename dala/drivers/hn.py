@@ -16,7 +16,6 @@ from ..core.extractor import ArticleExtractor
 from ..core.browser import BrowserChallengeError
 from ..core.image_processor import ImageProcessor
 from ..core.session import fetch_with_retry
-from ..core.profiles import ProfileManager
 from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html, fetch_comments_recursive
 
@@ -175,7 +174,7 @@ class HackerNewsDriver(BaseDriver):
             
             sub_book = None
             if article_url and not options.no_article:
-                temp_profile = ProfileManager.get_instance().get_profile(article_url)
+                temp_profile = context.profile_for(article_url)
                 try:
                     # Circular import avoidance: we'll need a way to get the dispatcher or drivers here.
                     # For now, let's assume we can import GenericDriver here to check.

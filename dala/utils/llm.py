@@ -1,5 +1,4 @@
 import os
-import aiohttp
 import asyncio
 import math
 import re
@@ -7,6 +6,9 @@ import hashlib
 from weakref import WeakKeyDictionary
 from typing import Any, Dict, Optional
 from ..models import log
+from ..fetch import FetchConnectionError, FetchError, FetchPayloadError, FetchRequest, FetchResponse, FetchTransport
+from ..core.http_transport import fetch_http
+from ..core.session import get_session
 
 
 class LLMRequestError(RuntimeError):
@@ -34,7 +36,7 @@ async def _wait_for_cooldown(loop, cooldowns, key):
         await asyncio.sleep(remaining)
 
 
-async def _provider_error(response, provider, cooldowns, key):
+def _provider_error(response, provider, cooldowns, key):
     if response.status != 429:
         error = LLMTransientError if response.status in {408, 500, 502, 503, 504} else LLMRequestError
         return error(f"{provider} request failed (HTTP {response.status}).")
@@ -44,7 +46,7 @@ async def _provider_error(response, provider, cooldowns, key):
         waits.append(float(header))
     if provider == "gemini":
         try:
-            details = (await response.json(content_type=None)).get("error", {}).get("details", [])
+            details = response.json(check_content_type=False).get("error", {}).get("details", [])
             for detail in details:
                 delay = detail.get("retryDelay", "")
                 if isinstance(delay, str) and re.fullmatch(r"\d+(?:\.\d+)?s", delay):
@@ -55,6 +57,16 @@ async def _provider_error(response, provider, cooldowns, key):
     now = asyncio.get_running_loop().time()
     cooldowns[key] = max(cooldowns.get(key, 0), now + delay)
     return LLMRateLimitError(provider, delay)
+
+
+async def _post_json(url, headers, payload, transport: Optional[FetchTransport]) -> FetchResponse:
+    request = FetchRequest(
+        url, method="POST", headers=headers, json=payload, timeout=120, read_error_body=True,
+    )
+    if transport is not None:
+        return await transport.fetch(request)
+    async with get_session() as session:
+        return await fetch_http(session, request)
 
 
 LLM_MODEL_PRESETS = {
@@ -124,6 +136,8 @@ class LLMHelper:
         api_key: Optional[str],
         provider: Optional[str] = None,
         request_options: Optional[Dict[str, Any]] = None,
+        *,
+        transport: Optional[FetchTransport] = None,
     ) -> Optional[str]:
         # Requests that supply a provider (including Auto) use its model default.
         model = model or (os.getenv("LLM_MODEL") if provider is None else None)
@@ -165,21 +179,20 @@ class LLMHelper:
                 generation_config = request_options.get("gemini_generation_config") or {}
                 if generation_config:
                     payload["generationConfig"] = generation_config
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-                    async with session.post(url, headers={"x-goog-api-key": active_key}, json=payload) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            if 'candidates' in data and data['candidates']:
-                                parts = data['candidates'][0].get('content', {}).get('parts', [])
-                                return "".join(part.get('text', '') for part in parts if not part.get('thought')) or None
-                            else:
-                                log.warning(f"Gemini API returned no candidates: {data}")
-                                return None
-                        else:
-                            if raise_errors or resp.status == 429:
-                                raise await _provider_error(resp, selected_provider, cooldowns, key)
-                            log.error(f"Gemini API Error: {resp.status} {await resp.text()}")
-                            return None
+                resp = await _post_json(url, {"x-goog-api-key": active_key}, payload, transport)
+                if resp.status == 200:
+                    data = resp.json()
+                    if 'candidates' in data and data['candidates']:
+                        parts = data['candidates'][0].get('content', {}).get('parts', [])
+                        return "".join(part.get('text', '') for part in parts if not part.get('thought')) or None
+                    else:
+                        log.warning(f"Gemini API returned no candidates: {data}")
+                        return None
+                else:
+                    if raise_errors or resp.status == 429:
+                        raise _provider_error(resp, selected_provider, cooldowns, key)
+                    log.error(f"Gemini API Error: {resp.status} {resp.text()}")
+                    return None
 
             # OpenAI Compatible (OpenRouter / OpenAI)
             use_openrouter = selected_provider == "openrouter"
@@ -196,10 +209,6 @@ class LLMHelper:
                 "Authorization": f"Bearer {active_key}",
                 "Content-Type": "application/json"
             }
-            if use_openrouter:
-                headers["HTTP-Referer"] = "https://github.com/loki/dala"
-                headers["X-Title"] = "EPUB Downloader"
-
             payload = {
                 "model": target_model,
                 "messages": [
@@ -217,28 +226,27 @@ class LLMHelper:
                     payload.setdefault("max_completion_tokens", payload.pop("max_tokens"))
                 payload.setdefault("reasoning_effort", "none" if target_model.startswith("gpt-6-luna") else "low")
             
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-                async with session.post(f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return data['choices'][0]['message']['content']
-                    else:
-                        if raise_errors or resp.status == 429:
-                            raise await _provider_error(resp, selected_provider, cooldowns, key)
-                        log.error(f"LLM API Error ({base_url}): {resp.status} {await resp.text()}")
-                        return None
+            resp = await _post_json(f"{base_url}/chat/completions", headers, payload, transport)
+            if resp.status == 200:
+                data = resp.json()
+                return data['choices'][0]['message']['content']
+            else:
+                if raise_errors or resp.status == 429:
+                    raise _provider_error(resp, selected_provider, cooldowns, key)
+                log.error(f"LLM API Error ({base_url}): {resp.status} {resp.text()}")
+                return None
 
         except LLMRequestError as exc:
             if raise_errors:
                 raise
             log.warning("%s", exc)
             return None
-        except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
+        except (FetchConnectionError, FetchPayloadError, asyncio.TimeoutError) as exc:
             if raise_errors:
                 raise LLMTransientError(f"{selected_provider} connection failed ({type(exc).__name__}).") from exc
             log.warning("LLM connection failed (%s).", type(exc).__name__)
             return None
-        except aiohttp.ClientError as exc:
+        except FetchError as exc:
             if raise_errors:
                 raise LLMRequestError(f"{selected_provider} request failed ({type(exc).__name__}).") from exc
             log.warning("LLM request failed (%s).", type(exc).__name__)

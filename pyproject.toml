@@ -38,8 +38,6 @@ dependencies = [
     "pygments>=2.14.0",
     "tqdm>=4.65.0",
     "Pillow>=9.0.0",
-    "fastapi>=0.99.0",
-    "uvicorn>=0.22.0",
     "youtube-transcript-api>=0.6.0",
     "python-dotenv>=1.0.0",
     "youtube-comment-downloader>=0.1.0",
@@ -54,6 +52,10 @@ browser = [
 ]
 config = [
     "pyyaml>=6.0.3",
+]
+server = [
+    "fastapi>=0.99.0",
+    "uvicorn>=0.22.0",
 ]
 
 [project.urls]
@@ -113,6 +115,7 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "dala[browser,server]",
     "pytest",
     "pytest-asyncio",
     "aioresponses",

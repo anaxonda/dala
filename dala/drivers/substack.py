@@ -10,6 +10,8 @@ from datetime import datetime
 from typing import List, Dict, Optional, Tuple, Any
 
 from .base import BaseDriver, DriverRequirements
+from ..fetch import FetchRequest
+from ..core.http_transport import fetch_http
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter
 )
@@ -195,11 +197,11 @@ class SubstackDriver(BaseDriver):
         for ep in candidates:
              try:
                 test_url = f"{base_url}{ep}?limit=1&sort=new"
-                async with session.get(test_url, headers=headers) as resp:
-                    if resp.status == 200:
-                        active_endpoint = ep
-                        log.info(f"Found valid endpoint: {ep}")
-                        break
+                resp = await fetch_http(session, FetchRequest(test_url, headers=headers, read_body=False))
+                if resp.status == 200:
+                    active_endpoint = ep
+                    log.info(f"Found valid endpoint: {ep}")
+                    break
              except: pass
 
         if not active_endpoint: return None
@@ -209,14 +211,14 @@ class SubstackDriver(BaseDriver):
             try:
                 await asyncio.sleep(random.uniform(0.5, 1.0))
                 full_url = f"{api_url}?limit=50&offset={offset}&sort=new"
-                async with session.get(full_url, headers=headers) as response:
-                    if response.status == 404: return None
-                    if response.status != 200:
-                        log.debug(f"API Status {response.status}")
-                        break
-                    ctype = response.headers.get("Content-Type", "")
-                    if "application/json" not in ctype: break
-                    data = await response.json()
+                response = await fetch_http(session, FetchRequest(full_url, headers=headers))
+                if response.status == 404: return None
+                if response.status != 200:
+                    log.debug(f"API Status {response.status}")
+                    break
+                ctype = response.headers.get("Content-Type", "")
+                if "application/json" not in ctype: break
+                data = response.json()
                 if not data or 'comments' not in data: break
                 batch = data['comments']
                 if not batch: break

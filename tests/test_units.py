@@ -427,7 +427,7 @@ async def test_process_urls_ignores_reserved_cookie_names_in_aiohttp_jar(monkeyp
             jar = context.session.cookie_jar.filter_cookies(URL(source.url))
             assert "session" in jar
             assert "version" not in jar
-            assert context.session._extra_cookies == {
+            assert context.session._extra_cookies_by_origin[URL(source.url).origin()] == {
                 "session": "valid",
                 "version": "browser-cookie",
             }

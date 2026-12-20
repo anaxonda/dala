@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "title": "The city after rain",
+    "creator": "Rain Observer",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "article_42.xhtml",
+      "title": "The city after rain",
+      "body_html": "<h1>The city after rain</h1><div class=\"post-meta\"><p><strong>Source:</strong> <a href=\"https://letters.example.org/p/city-after-rain\">fieldletters.substack.com</a></p><p><strong>Author:</strong> Rain Observer | <strong>Date:</strong> 2025-03-01</p></div><hr/><article>\n<div>\n<p>\n   Rain had filled every shallow depression in the square by the time the morning buses began their round. The stone steps collected the darkest pools because their edge had sunk below the pavement.\n  </p>\n<p>\n   Workers marked the shallowest path with cones. By noon people were using the wide ramp from the east entrance, and the bus drivers had moved the stop closer to the crossing.\n  </p>\n<p>\n   Follow the\n   <a href=\"/p/market-square\">\n    market square walk\n   </a>\n   next week to see how much water remains after several dry days.\n  </p>\n</div>\n</article>"
+    },
+    {
+      "href": "comments_42.xhtml",
+      "title": "Substack Comments",
+      "body_html": "<h1>Substack Comments</h1>\n<div class=\"thread-container\">\n<div id=\"c_800\" style=\"margin-bottom: 20px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">Meadow</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<span class=\"nav-btn ghost\">↑</span>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<span class=\"nav-btn ghost\">⏭</span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<p>The stone steps are still slippery.</p>\n</div>\n<div id=\"c_801\" style=\"border-left: 2px solid #ccc; padding-left: 10px; margin-left: 10px; margin-bottom: 15px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">Valley</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<a class=\"nav-btn\" href=\"#c_800\" title=\"Parent\">↑</a>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<span class=\"nav-btn ghost\">⏭</span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<p>I will take the ramp.</p>\n</div>\n</div>\n</div>\n</div>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "Article",
+      "href": "article_42.xhtml",
+      "children": [
+        {
+          "title": "Substack Comments",
+          "href": "comments_42.xhtml"
+        }
+      ]
+    }
+  ],
+  "images": []
+}

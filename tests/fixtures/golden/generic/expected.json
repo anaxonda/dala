@@ -1,0 +1,28 @@
+{
+  "metadata": {
+    "title": "How stream markers are read",
+    "creator": "Watershed Desk",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "index.xhtml",
+      "title": "How stream markers are read",
+      "body_html": "<h1>How stream markers are read</h1><div class=\"post-meta\"><p><strong>Source:</strong> <a href=\"https://example.org/features/stream-markers\">example.org</a></p><p><strong>Author:</strong> Watershed Desk | <strong>Date:</strong> 2025-03-01</p></div><hr/><article>\n<p>\n  On the north bank a metal staff rises above a small concrete footing. The lines are wide enough to read from the trail, but visitors should stop at the marked platform so they can see where the surface crosses the scale.\n </p>\n<div class=\"img-block\">\n<img alt=\"A blue staff gauge\" class=\"epub-image\" src=\"images/marker.png\"/>\n<p class=\"image-caption\">A staff gauge at the marked platform.</p>\n</div>\n<h2>\n  Compare two readings\n </h2>\n<p>\n  Read the marker twice when the stream is moving. Waves can expose and cover the same line within a few seconds. Record the middle value if a second reading confirms that the surface is moving around it.\n </p>\n<p>\n  For the names of the stations and their location on the main channel, see the\n  <a href=\"/maps/basin\">\n   watershed map\n  </a>\n  . The map also shows where the trail leaves the river bank during wet weather.\n </p>\n</article>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "How stream markers are read",
+      "href": "index.xhtml"
+    }
+  ],
+  "images": [
+    {
+      "href": "images/marker.png",
+      "media_type": "image/png",
+      "width": 256,
+      "height": 180
+    }
+  ]
+}

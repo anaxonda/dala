@@ -54,9 +54,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not is_playwright_available():
         print(
             "Playwright is not installed. Reinstall Dala with headless browser support:\n"
-            '  uv tool install --force "dala[browser]"\n'
+            '  uv tool install --force "dala[server,browser]"\n'
             "For a Git install before PyPI publishing, use:\n"
-            "  uv tool install --force --with playwright git+https://github.com/anaxonda/dala.git"
+            '  uv tool install --force "dala[server,browser] @ git+https://github.com/anaxonda/dala.git"'
         )
         return 2
 

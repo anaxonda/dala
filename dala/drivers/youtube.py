@@ -23,7 +23,7 @@ from ..models import (
 )
 from ..core.extractor import ArticleExtractor
 from ..core.image_processor import ImageProcessor
-from ..core.profiles import ProfileManager
+from ..core.http_transport import using_native_http
 from ..core.session import fetch_with_retry
 from ..core.browser import BrowserRecoveryRequired
 from ..core.translation import comparable_language, normalize_translation_display
@@ -43,6 +43,7 @@ class YouTubeDriver(BaseDriver):
 
     async def prepare_book_data(self, context: ConversionContext, source: Source) -> Optional[BookData]:
         session = context.session
+        native_http = using_native_http(session)
         options = context.options
         url = source.url
         log.info(f"YouTube Driver processing: {url}")
@@ -56,8 +57,8 @@ class YouTubeDriver(BaseDriver):
         captured_html = source.captured_html_for(watch_url) or source.html
 
         # 1. Fetch Page for Metadata (Title, Author, Thumbnail)
+        html_content = captured_html
         try:
-            html_content = captured_html
             if not html_content:
                 html_content, _ = await fetch_with_retry(session, watch_url, 'text')
             soup = BeautifulSoup(html_content, 'html.parser')
@@ -86,7 +87,7 @@ class YouTubeDriver(BaseDriver):
 
         # 2. Fetch Transcript
         loop = asyncio.get_running_loop()
-        transcript_list = self.parse_browser_transcript(captured_html)
+        transcript_list = self.parse_browser_transcript(captured_html if native_http else html_content)
         is_generated = False
         transcript_language = None
         transcript_translation_satisfied = False
@@ -157,7 +158,7 @@ class YouTubeDriver(BaseDriver):
 
                 return best.fetch().to_raw_data(), best.is_generated, final_language, satisfied
 
-            if not transcript_list:
+            if not transcript_list and native_http:
                 transcript_list, is_generated, transcript_language, transcript_translation_satisfied = await loop.run_in_executor(None, _fetch_smart_transcript)
 
         except (TranscriptsDisabled, NoTranscriptFound) as e:
@@ -288,7 +289,7 @@ class YouTubeDriver(BaseDriver):
         toc_structure = [epub.Link("transcript.xhtml", title, "transcript")]
 
         # 5. Fetch Comments
-        if HAS_COMMENTS and not options.no_comments:
+        if native_http and HAS_COMMENTS and not options.no_comments:
             log.info("Fetching YouTube comments via youtube-comment-downloader...")
             def _fetch_yt_comments():
                 downloader = YoutubeCommentDownloader()

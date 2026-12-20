@@ -1,0 +1,31 @@
+{
+  "metadata": {
+    "title": "Stream survey equipment",
+    "creator": "Forum",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "thread.xhtml",
+      "title": "Stream survey equipment",
+      "body_html": "<h1>Stream survey equipment</h1>\n<div class=\"post-meta\">\n<p><strong>Source:</strong> <a href=\"https://forum.example.org/threads/stream-survey.35/\">forum.example.org</a></p>\n</div>\n<div class=\"page-label\" id=\"page_1\">Page 1</div>\n<div class=\"forum-post\" id=\"p_post-1001\">\n<div class=\"forum-post-header\">\n<span class=\"forum-author\">brook</span>\n<span class=\"forum-time\">2025-03-01T10:00:00Z</span>\n</div>\n<div class=\"forum-post-body\">\n<div class=\"message-body\">\n<div class=\"bbWrapper\">\n<p>Has anyone tried the folding ruler at the crossing?</p>\n</div>\n</div>\n</div>\n</div>\n<div class=\"page-label\" id=\"page_2\">Page 2</div>\n<div class=\"forum-post\" id=\"p_post-1002\">\n<div class=\"forum-post-header\">\n<span class=\"forum-author\">spruce</span>\n<span class=\"forum-time\">2025-03-02T10:00:00Z</span>\n</div>\n<div class=\"forum-post-body\">\n<div class=\"message-body\">\n<div class=\"bbWrapper\">\n<blockquote class=\"bbCodeBlock bbCodeBlock--quote\"><p>Has anyone tried the folding ruler at the crossing?</p></blockquote>\n<p>It works if you mark the hinge at the water line. I added a note to <a href=\"/equipment/rulers\">the equipment list</a>.</p>\n</div>\n</div>\n</div>\n</div>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "Thread",
+      "href": "thread.xhtml",
+      "children": [
+        {
+          "title": "Page 1",
+          "href": "thread.xhtml#page_1"
+        },
+        {
+          "title": "Page 2",
+          "href": "thread.xhtml#page_2"
+        }
+      ]
+    }
+  ],
+  "images": []
+}

@@ -1,3 +1,11 @@
+## 2026-12-20 · Phase 1 verification
+
+The full suite passed all 472 tests with development Playwright installed. Seven compact synthetic captures reproduce normalized EPUBs recorded at b7484e7. The offline conversion API accepts captured HTML, API responses and images. HTTP calls use FetchTransport, with third-party SDK and Playwright internals separate. Install the server extra for FastAPI and Uvicorn. The first replay run failed five cases against a superseded mock interface. Switching replay to FetchTransport resolved them.
+
+## 2026-12-20 · Baseline and driver requirements
+
+437 passed, 4 skipped and 7 failed because Playwright was missing. Adding it to development dependencies. Driver capability checks passed for all seven routes. The comparison uses 80 annotated real pages from the Zyte benchmark. The browser UI and extraction share Capture and Article types. Disk check showed 15 GB available on /home.
+
 ## 2026-12-20 · Phase 1 plan
 
 Start with the unchanged pytest suite. Record offline HTML and API inputs for seven driver families and compare normalized EPUB contents before and after refactoring. Move network operations behind an injectable server transport, expose an in-memory conversion boundary, and separate optional server dependencies. Verify CLI and server compatibility and review the diff before pushing browser-engine.

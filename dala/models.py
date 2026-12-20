@@ -1,20 +1,24 @@
 import os
 import re
 import asyncio
-import aiohttp
 import logging
 import mimetypes
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Any, Tuple
+from typing import TYPE_CHECKING, Callable, List, Dict, Optional, Any, Tuple
 from urllib.parse import parse_qs, unquote, urldefrag, urlparse
 from bs4 import BeautifulSoup
+
+from .fetch import FetchTransport
+
+if TYPE_CHECKING:
+    from aiohttp import ClientSession
 
 # --- Constants ---
 HN_API_BASE_URL = "https://hacker-news.firebaseio.com/v0/"
 HN_ITEM_URL_BASE = "https://news.ycombinator.com/item?id="
 HN_ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search"
-REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=45)
-IMAGE_TIMEOUT = aiohttp.ClientTimeout(total=2)
+REQUEST_TIMEOUT = 45
+IMAGE_TIMEOUT = 2
 MAX_RETRIES = 5
 IMG_MAX_RETRIES = 1
 RETRY_DELAY = 2.0
@@ -147,9 +151,18 @@ class SiteProfile:
 @dataclass
 class ConversionContext:
     """Context object holding state for the conversion process."""
-    session: aiohttp.ClientSession
+    session: "FetchTransport | ClientSession | None"
     options: ConversionOptions
     profile: Optional[SiteProfile] = None
+
+    profile_lookup: Optional[Callable[[str], Optional[SiteProfile]]] = None
+
+    def profile_for(self, url: str) -> Optional[SiteProfile]:
+        if self.profile_lookup is not None:
+            return self.profile_lookup(url)
+        from .core.profiles import ProfileManager
+
+        return ProfileManager.get_instance().get_profile(url)
 
 @dataclass
 class ImageAsset:

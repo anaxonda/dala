@@ -32,10 +32,10 @@ It is built for the "57 tabs I'll read later" problem: make a book out of them.
 
 ## Quick Start
 
-Install the command-line tools:
+Install the command-line tools and local server. For the CLI alone, use `uv tool install dala`.
 
 ```bash
-uv tool install dala
+uv tool install "dala[server]"
 dala-server
 ```
 
@@ -57,6 +57,25 @@ Then open a page, click the **dala** icon, and click **Download Page**.
 Dala opens its local status page when `dala-server` starts. Use `dala-server --no-open` for background services, SSH sessions, or scripts that should not open a browser.
 
 For PDF output, JavaScript-heavy pages without extension capture, or headless browser fallback, see [Headless Browser Support](#headless-browser-support).
+
+### Python API for captured pages
+
+`dala.conversion.convert_captured_epub` takes a captured page and returns EPUB bytes.
+
+```python
+from dala.conversion import convert_captured_epub
+from dala.models import Source
+
+epub_bytes = await convert_captured_epub(
+    Source(url="https://example.com/article", html=captured_html),
+)
+```
+
+Supply JSON API results and downloaded images as `FetchResponse` values in a
+`responses` mapping keyed by their request URLs. Set the response's
+`Content-Type` header and provide its final URL and raw body. Missing resources
+are handled as unavailable. For custom domains, pass the applicable
+`SiteProfile` values in `profiles`.
 
 ## What Do I Install?
 
@@ -123,7 +142,7 @@ Layout extraction uses `pdfplumber` and PDFium. If it fails, Dala falls back to 
 Install Dala with headless browser support only if you want PDF output, JavaScript-heavy page rendering without extension capture, or headless browser fallback:
 
 ```bash
-uv tool install --force "dala[browser]"
+uv tool install --force "dala[server,browser]"
 dala-setup-browser
 dala-server
 ```
@@ -466,10 +485,10 @@ The installers install or update the Python server from PyPI, install `uv` only 
 If a GitHub release includes a Python wheel such as `dala-VERSION-py3-none-any.whl`, it is mainly an exact-version/offline testing artifact. On desktop platforms you can install it with:
 
 ```bash
-uv tool install --force ./dala-VERSION-py3-none-any.whl
+uv tool install --force "./dala-VERSION-py3-none-any.whl[server]"
 ```
 
-The wheel installs the base CLI/server. For normal desktop installs, prefer `uv tool install dala` or the installer bundle. For Android/Termux, prefer the Termux installer because it handles native packages, constraints, storage setup, and known `uv` limitations.
+The wheel includes the CLI, with the server available through the `server` extra. For normal desktop installs, prefer `uv tool install "dala[server]"` or the installer bundle. For Android/Termux, prefer the Termux installer because it handles native packages, constraints, storage setup, and known `uv` limitations.
 
 ### macOS
 
@@ -479,7 +498,7 @@ Manual install:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv tool install dala
+uv tool install "dala[server]"
 dala-server
 ```
 
@@ -540,7 +559,7 @@ Manual install from PowerShell:
 
 ```powershell
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-uv tool install dala
+uv tool install "dala[server]"
 dala-server
 ```
 
@@ -582,7 +601,7 @@ Manual install:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-uv tool install dala
+uv tool install "dala[server]"
 dala-server
 ```
 
@@ -668,7 +687,7 @@ If you want a source checkout on Android, install with `pip --user` from the che
 pkg install git python
 git clone https://github.com/anaxonda/dala.git
 cd dala
-pip install --user -e .
+pip install --user -e '.[server]'
 python -m dala.server --no-open
 ```
 
@@ -677,7 +696,7 @@ python -m dala.server --no-open
 You can define custom extraction rules for specific websites in `sites.yaml` at the project root. YAML config support needs PyYAML; install `dala[config]` if you use custom YAML profiles. Packaged defaults do not need PyYAML, and JSON config files can be loaded without extra dependencies.
 
 ```bash
-uv tool install --force "dala[config]"
+uv tool install --force "dala[server,config]"
 ```
 
 ```yaml
@@ -717,7 +736,7 @@ Then open `http://127.0.0.1:8000/ping`.
 Install headless browser support:
 
 ```bash
-uv tool install --force "dala[browser]"
+uv tool install --force "dala[server,browser]"
 dala-setup-browser
 ```
 

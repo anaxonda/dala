@@ -1,0 +1,14 @@
+{
+  "driver": "GenericDriver",
+  "url": "https://example.org/features/stream-markers",
+  "responses": {
+    "https://example.org/features/stream-markers": {
+      "file": "page.html",
+      "content_type": "text/html; charset=utf-8"
+    },
+    "https://example.org/media/marker.png": {
+      "file": "marker.png",
+      "content_type": "image/png"
+    }
+  }
+}

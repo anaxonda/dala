@@ -2,10 +2,11 @@ import os
 import asyncio
 import aiohttp
 import socket
-import random
 from contextlib import asynccontextmanager
-from typing import List, Dict, Optional, Any, Tuple
+from typing import List, Dict, Optional
 from aiohttp.resolver import ThreadedResolver
+from ..fetch import FetchConnectionError, FetchError, FetchRequest
+from .http_transport import fetch_http
 from ..models import log, REQUEST_TIMEOUT, MAX_RETRIES, RETRY_DELAY
 
 
@@ -39,7 +40,7 @@ async def get_session():
         ttl_dns_cache=300,
         family=socket.AF_INET
     )
-    async with aiohttp.ClientSession(timeout=REQUEST_TIMEOUT, connector=connector) as session:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT), connector=connector) as session:
         yield session
 
 async def fetch_with_retry(
@@ -69,48 +70,56 @@ async def fetch_with_retry(
             if extra_headers:
                 headers.update(extra_headers)
 
-            async with session.get(url, allow_redirects=allow_redirects, headers=headers, timeout=timeout or REQUEST_TIMEOUT) as response:
-                final_url = str(response.url)
+            # The legacy helper accepts aiohttp timeouts as well as seconds.
+            timeout_seconds = timeout.total if isinstance(timeout, aiohttp.ClientTimeout) else timeout
+            response = await fetch_http(session, FetchRequest(
+                url, headers=headers, allow_redirects=allow_redirects,
+                timeout=timeout_seconds if timeout_seconds is not None else REQUEST_TIMEOUT,
+                read_body=response_type != "headers",
+            ))
+            final_url = response.url
 
-                if report_access_denied and response.status in {401, 403}:
-                    raise SourceAccessDenied(response.status, final_url)
+            if report_access_denied and response.status in {401, 403}:
+                raise SourceAccessDenied(response.status, final_url)
 
-                if response.status == 429:
-                    retry_after = int(response.headers.get("Retry-After", 10))
-                    wait_time = max(retry_after, backoff * (2 ** attempt))
-                    log.warning(f"Rate limit hit (429). Cooling down for {wait_time}s...")
-                    await asyncio.sleep(wait_time)
-                    continue
+            if response.status == 429:
+                retry_after = int(response.headers.get("Retry-After", 10))
+                wait_time = max(retry_after, backoff * (2 ** attempt))
+                log.warning(f"Rate limit hit (429). Cooling down for {wait_time}s...")
+                await asyncio.sleep(wait_time)
+                continue
 
-                if non_retry_statuses and response.status in non_retry_statuses:
-                    log.warning(f"Non-retryable HTTP {response.status} for {url}")
+            if non_retry_statuses and response.status in non_retry_statuses:
+                log.warning(f"Non-retryable HTTP {response.status} for {url}")
+                return None, final_url
+
+            if response.status >= 400:
+                if response.status == 404:
                     return None, final_url
+                raise FetchError(f"HTTP {response.status} for {url}")
 
-                if response.status >= 400:
-                    if response.status == 404: return None, final_url
-                    log.warning(f"HTTP {response.status} for {url}")
+            if response_type == "json":
+                return response.json(), final_url
+            if response_type == "bytes":
+                return response.body, final_url
+            if response_type == "article":
+                from .pdf_input import is_pdf_response
 
-                response.raise_for_status()
-
-                if response_type == 'json': return await response.json(), final_url
-                elif response_type == 'bytes': return await response.read(), final_url
-                elif response_type == 'article':
-                    # Preserve PDF bytes rather than decoding binary streams as HTML.
-                    body = await response.read()
-                    from .pdf_input import is_pdf_response
-                    if is_pdf_response(body, response.headers.get('Content-Type', '')):
-                        return body, final_url
-                    return body.decode('utf-8', errors='replace'), final_url
-                elif response_type == 'text': return await response.text(encoding='utf-8', errors='replace'), final_url
-                elif response_type == 'headers': return response.headers, final_url
-                else: return response, final_url
+                if is_pdf_response(response.body, response.headers.get("Content-Type", "")):
+                    return response.body, final_url
+                return response.text(encoding="utf-8", errors="replace"), final_url
+            if response_type == "text":
+                return response.text(encoding="utf-8", errors="replace"), final_url
+            if response_type == "headers":
+                return response.headers, final_url
+            return response, final_url
 
         except SourceAccessDenied:
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError, UnicodeDecodeError) as e:
+        except (FetchError, asyncio.TimeoutError, UnicodeDecodeError) as e:
             if attempt + 1 == max_retries:
                 log.warning("Final attempt failed for %s: %s", url, e)
-                if raise_connection_error and isinstance(e, (aiohttp.ClientConnectionError, asyncio.TimeoutError)):
+                if raise_connection_error and isinstance(e, (FetchConnectionError, asyncio.TimeoutError)):
                     raise
                 return None, url
             wait = backoff * (2 ** attempt)

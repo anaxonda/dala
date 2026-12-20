@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import BinaryIO, Optional, Union
 
 from bs4 import BeautifulSoup
 from ebooklib import epub
@@ -642,6 +642,18 @@ def epub_reading_css() -> str:
 class EpubWriter:
     @staticmethod
     def write(book_data: BookData, output_path: str, custom_css: str = None):
+        EpubWriter._write(book_data, output_path, custom_css)
+        log.info(f"Wrote EPUB: {output_path}")
+
+    @staticmethod
+    def to_bytes(book_data: BookData, custom_css: Optional[str] = None) -> bytes:
+        """Serialize a prepared book without opening a file."""
+        with io.BytesIO() as output:
+            EpubWriter._write(book_data, output, custom_css)
+            return output.getvalue()
+
+    @staticmethod
+    def _write(book_data: BookData, output: Union[str, BinaryIO], custom_css: Optional[str]) -> None:
         book = epub.EpubBook()
         book.set_identifier(book_data.uid)
         book.set_title(book_data.title)
@@ -703,8 +715,7 @@ class EpubWriter:
         book.add_item(epub.EpubNav())
         book.spine = ['nav'] + epub_chapters
 
-        epub.write_epub(output_path, book, options={"raise_exceptions": True})
-        log.info(f"Wrote EPUB: {output_path}")
+        epub.write_epub(output, book, options={"raise_exceptions": True})
 
 
 class PdfWriter:

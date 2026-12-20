@@ -1,0 +1,10 @@
+{
+  "driver": "YouTubeDriver",
+  "url": "https://www.youtube.com/watch?v=FieldLog001",
+  "html": "watch.html",
+  "options": {
+    "no_comments": true,
+    "no_images": true,
+    "youtube_timestamps": true
+  }
+}

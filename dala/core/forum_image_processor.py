@@ -4,13 +4,13 @@ import mimetypes
 import os
 import re
 
-import aiohttp
 from bs4 import BeautifulSoup, Tag
 from tqdm.asyncio import tqdm_asyncio
-from yarl import URL
 from urllib.parse import urljoin, urlparse
 from typing import Any, Dict, List, Optional
 
+from ..fetch import FetchError, FetchRequest
+from .http_transport import fetch_http
 from ..models import (
     IMAGE_DIR_IN_EPUB, IMAGE_TIMEOUT, IMG_MAX_PER_IMAGE_SEC,
     ConversionOptions, ImageAsset, log, normalize_url_for_matching, sanitize_filename,
@@ -130,32 +130,14 @@ class ForumImageProcessor:
     @staticmethod
     async def _requests_fetch(session, target, img_headers, referer):
         try:
-            import requests
-            cookie_dict = {}
-            try:
-                jar = session.cookie_jar.filter_cookies(URL(target))
-                cookie_dict = {k: v.value for k, v in jar.items()}
-            except Exception:
-                pass
-            extra = getattr(session, "_extra_cookies", None)
-            if isinstance(extra, dict):
-                cookie_dict.update(extra)
-            
-            loop = asyncio.get_running_loop()
-            def _do_req():
-                return requests.get(
-                    target,
-                    headers={**img_headers, "Referer": referer or ""},
-                    cookies=cookie_dict,
-                    timeout=FORUM_REQUESTS_TIMEOUT,
-                    allow_redirects=True,
-                )
-            
-            resp = await loop.run_in_executor(None, _do_req)
-            if resp.content:
-                return resp.headers, resp.content, resp.status_code
+            response = await fetch_http(session, FetchRequest(
+                target, headers={**img_headers, "Referer": referer or ""},
+                timeout=FORUM_REQUESTS_TIMEOUT, fallback=True, read_error_body=True,
+            ))
+            if response.body:
+                return response.headers, response.body, response.status
         except Exception as e:
-            log.warning(f"Forum requests fetch failed: {e}")
+            log.warning(f"Requests fetch failed for {target}: {e}")
         return None, None, None
 
     @staticmethod
@@ -217,22 +199,22 @@ class ForumImageProcessor:
                     if referer:
                         headers["Referer"] = referer
                     try:
-                        async with session.get(target, allow_redirects=True, headers=headers, timeout=IMAGE_TIMEOUT) as resp:
-                            if resp.status in non_retry:
-                                continue
-                            if resp.status >= 400:
-                                continue
-                            data = await resp.read()
-                            if data:
-                                ctype = str(resp.headers.get('Content-Type', ''))
-                                if not ctype.startswith('text/html'):
-                                    return resp.headers, data, None
-                                viewer_img = ForumImageProcessor._parse_viewer_for_image(data, target)
-                                if viewer_img:
-                                    h3, d3, _ = await ForumImageProcessor._requests_fetch(session, viewer_img, img_headers, referer or target)
-                                    if d3 and not str(h3.get('Content-Type','')).startswith('text/html'):
-                                        return h3 or {}, d3, None
-                    except (aiohttp.ClientError, asyncio.TimeoutError):
+                        resp = await fetch_http(session, FetchRequest(target, headers=headers, timeout=IMAGE_TIMEOUT))
+                        if resp.status in non_retry:
+                            continue
+                        if resp.status >= 400:
+                            continue
+                        data = resp.body
+                        if data:
+                            ctype = str(resp.headers.get('Content-Type', ''))
+                            if not ctype.startswith('text/html'):
+                                return resp.headers, data, None
+                            viewer_img = ForumImageProcessor._parse_viewer_for_image(data, target)
+                            if viewer_img:
+                                h3, d3, _ = await ForumImageProcessor._requests_fetch(session, viewer_img, img_headers, referer or target)
+                                if d3 and not str(h3.get('Content-Type','')).startswith('text/html'):
+                                    return h3 or {}, d3, None
+                    except (FetchError, asyncio.TimeoutError):
                         pass
 
             return None, None, "No data"

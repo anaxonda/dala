@@ -10,8 +10,9 @@ from bs4 import BeautifulSoup, Comment, Tag
 from datetime import datetime, timezone
 from urllib.parse import urlparse, quote
 from typing import Optional
-from yarl import URL
 
+from ..fetch import FetchConnectionError, FetchRequest
+from .http_transport import fetch_http, store_browser_cookies, using_native_http
 from ..models import log, ARCHIVE_ORG_API_BASE, SiteProfile
 from .browser import (
     DEFAULT_BROWSER_PROFILE_DIR, BrowserAccessDenied, BrowserChallengeError, BrowserFetchError,
@@ -96,18 +97,7 @@ class ArticleExtractor:
 
     @staticmethod
     def _store_browser_cookies(session, url: str, cookies: dict) -> None:
-        if not cookies:
-            return
-        try:
-            session.cookie_jar.update_cookies(cookies, response_url=URL(url))
-        except Exception as exc:
-            log.debug(f"Could not store browser cookies in aiohttp jar for {url}: {exc}")
-        try:
-            extra = dict(getattr(session, "_extra_cookies", {}) or {})
-            extra.update(cookies)
-            setattr(session, "_extra_cookies", extra)
-        except Exception as exc:
-            log.debug(f"Could not store browser cookies for requests fallback for {url}: {exc}")
+        store_browser_cookies(session, url, cookies)
 
     @staticmethod
     def _should_raise_browser_challenge(browser_options: Optional[BrowserFetchOptions]) -> bool:
@@ -240,33 +230,21 @@ class ArticleExtractor:
 
     @staticmethod
     async def _requests_fetch(session, url):
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.5',
+        }
         try:
-            import requests
-            cookie_dict = {}
-            try:
-                jar = session.cookie_jar.filter_cookies(URL(url))
-                cookie_dict = {k: v.value for k, v in jar.items()}
-            except Exception:
-                pass
-            extra = getattr(session, "_extra_cookies", None)
-            if isinstance(extra, dict):
-                cookie_dict.update(extra)
-            
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-                'Accept-Language': 'en-US,en;q=0.5',
-            }
-
-            loop = asyncio.get_running_loop()
-            def _do_req():
-                return requests.get(url, headers=headers, cookies=cookie_dict, timeout=20, allow_redirects=True)
-            
-            resp = await loop.run_in_executor(None, _do_req)
-            if resp.status_code == 200 and is_pdf_response(resp.content, resp.headers.get('Content-Type', '')):
-                return resp.content, resp.url
-            if resp.status_code == 200 and resp.text:
-                return resp.text, resp.url
+            response = await fetch_http(session, FetchRequest(
+                url, headers=headers, timeout=20, fallback=True, detect_encoding=True,
+            ))
+            if response.status == 200:
+                if is_pdf_response(response.body, response.headers.get('Content-Type', '')):
+                    return response.body, response.url
+                text = response.text(errors='replace')
+                if text:
+                    return text, response.url
         except Exception as e:
             log.debug(f"Article requests fetch failed for {url}: {e}")
         return None, None
@@ -758,6 +736,9 @@ class ArticleExtractor:
         result = {'success': False, 'html': None, 'title': None, 'author': None, 'date': None, 'sitename': None, 'was_archived': False, 'archive_url': None}
         loop = asyncio.get_running_loop()
 
+        if not using_native_http(session):
+            browser_options = None
+
         # Browser PDF viewers expose a shell rather than the document text.
         if urlparse(url).path.lower().endswith('.pdf'):
             raw_html = None
@@ -801,7 +782,7 @@ class ArticleExtractor:
                     raw_html, final_url = await fetch_with_retry(
                         session, snap_url, 'article', max_retries=2, raise_connection_error=True,
                     )
-                except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+                except (FetchConnectionError, aiohttp.ClientConnectionError, asyncio.TimeoutError):
                     log.warning("Wayback snapshot found for %s, but its host is unreachable.", url)
                     result["archive_unreachable"] = True
                     return result

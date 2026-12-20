@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "title": "Recording rainfall",
+    "creator": "u/moss",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "article.xhtml",
+      "title": "Recording rainfall",
+      "body_html": "<h1>Recording rainfall</h1><div class=\"md\">\n<p>\n  Does anyone compare readings from two rain gauges?\n </p>\n</div>"
+    },
+    {
+      "href": "comments.xhtml",
+      "title": "Reddit Comments",
+      "body_html": "<h1>Reddit Comments</h1><div class=\"thread-container\">\n<div id=\"c_def456\" style=\"margin-bottom: 20px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">\n     u/ridge\n    </div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<span class=\"nav-btn ghost\">\n      ↑\n     </span>\n<span class=\"nav-btn ghost\">\n      →\n     </span>\n<span class=\"nav-btn ghost\">\n      ⏮\n     </span>\n<span class=\"nav-btn ghost\">\n      ⏭\n     </span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<p>\n    Start by placing both gauges in the same clearing.\n   </p>\n</div>\n<div id=\"c_ghi789\" style=\"border-left: 2px solid #ccc; padding-left: 10px; margin-left: 10px; margin-bottom: 15px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">\n      u/moss\n     </div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<a class=\"nav-btn\" href=\"#c_def456\" title=\"Parent\">\n       ↑\n      </a>\n<span class=\"nav-btn ghost\">\n       →\n      </span>\n<span class=\"nav-btn ghost\">\n       ⏮\n      </span>\n<span class=\"nav-btn ghost\">\n       ⏭\n      </span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">\n<p>\n     I can check them again tomorrow.\n    </p>\n</div>\n</div>\n</div>\n</div>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "Post",
+      "href": "article.xhtml",
+      "children": [
+        {
+          "title": "Reddit Comments",
+          "href": "comments.xhtml"
+        }
+      ]
+    }
+  ],
+  "images": []
+}

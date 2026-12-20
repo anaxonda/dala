@@ -1,0 +1,22 @@
+{
+  "driver": "HackerNewsDriver",
+  "url": "https://news.ycombinator.com/item?id=101",
+  "responses": {
+    "https://hacker-news.firebaseio.com/v0/item/101.json": {
+      "file": "101.json",
+      "content_type": "application/json"
+    },
+    "https://hacker-news.firebaseio.com/v0/item/102.json": {
+      "file": "102.json",
+      "content_type": "application/json"
+    },
+    "https://hacker-news.firebaseio.com/v0/item/103.json": {
+      "file": "103.json",
+      "content_type": "application/json"
+    },
+    "https://hacker-news.firebaseio.com/v0/item/104.json": {
+      "file": "104.json",
+      "content_type": "application/json"
+    }
+  }
+}

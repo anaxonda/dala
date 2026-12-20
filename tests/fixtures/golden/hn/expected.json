@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "title": "Ask HN: What makes a good field notebook?",
+    "creator": "atlas",
+    "language": "en"
+  },
+  "chapters": [
+    {
+      "href": "article.xhtml",
+      "title": "Ask HN: What makes a good field notebook?",
+      "body_html": "<h1>Ask HN: What makes a good field notebook?</h1>\n<div>I am choosing a notebook for a winter survey. What has held up in rain?<p>Ruling and legibility matter more than weight.</p></div>"
+    },
+    {
+      "href": "hn_comments.xhtml",
+      "title": "HN Comments",
+      "body_html": "<h1>Comments</h1>\n<div class=\"thread-container\">\n<div id=\"c_102\" style=\"margin-bottom: 20px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">fern</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<span class=\"nav-btn ghost\">↑</span>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<a class=\"nav-btn\" href=\"#c_104\" title=\"Next Thread\">⏭</a>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">Try a soft pencil on waterproof paper.</div>\n<div id=\"c_103\" style=\"border-left: 2px solid #ccc; padding-left: 10px; margin-left: 10px; margin-bottom: 15px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">atlas</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<a class=\"nav-btn\" href=\"#c_102\" title=\"Parent\">↑</a>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<a class=\"nav-btn\" href=\"#c_104\" title=\"Next Thread\">⏭</a>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">I will test this on the next <a href=\"https://example.org/survey\">survey</a>.</div>\n</div>\n</div>\n</div>\n<div class=\"thread-container\">\n<div id=\"c_104\" style=\"margin-bottom: 20px;\">\n<div class=\"comment-header\">\n<div class=\"comment-author\">\n<div class=\"comment-author-inner\">reed</div>\n</div>\n<div class=\"nav-bar\">\n<div class=\"nav-bar\">\n<span class=\"nav-btn ghost\">↑</span>\n<span class=\"nav-btn ghost\">→</span>\n<span class=\"nav-btn ghost\">⏮</span>\n<span class=\"nav-btn ghost\">⏭</span>\n</div>\n</div>\n</div>\n<div class=\"comment-body\">Keep the pages numbered in case the cover gets torn.</div>\n</div>\n</div>"
+    }
+  ],
+  "navigation": [
+    {
+      "title": "Article",
+      "href": "article.xhtml",
+      "children": [
+        {
+          "title": "HN Comments",
+          "href": "hn_comments.xhtml"
+        }
+      ]
+    }
+  ],
+  "images": []
+}
