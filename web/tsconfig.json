@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "strict": true, "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true
+  },
+  "include": ["*.ts", "drivers", "vendor"]
+}

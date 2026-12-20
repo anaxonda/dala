@@ -1,0 +1,25 @@
+{
+  "name": "dala-browser",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "@xmldom/xmldom": "^0.9.12",
+    "dompurify": "^3.5.2",
+    "jszip": "^3.10.2"
+  },
+  "scripts": {
+    "build": "node --experimental-strip-types build.ts",
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types extract.test.ts && node --experimental-strip-types parity.test.ts && node --experimental-strip-types translate.test.ts",
+    "browsers": "npm run build && node browsers.mjs"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "playwright": "^1.66.1",
+    "typescript": "^5.9.3"
+  }
+}

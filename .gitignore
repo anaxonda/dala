@@ -30,3 +30,6 @@ config/bpc/
 
 # Local service exports
 config/systemd/
+
+node_modules/
+web/build/

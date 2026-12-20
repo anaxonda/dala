@@ -1,0 +1,1 @@
+Reader sources from anaxonda/bitextual-epub at b02dbac21c919b8d42735b52c9114869e614cc9d, packages/core. Only the table of contents portion of chapters.ts is needed. Keep these modules isolated for a future shared package. Dala creates a new EPUB from web fragments, while bitextual's writer modifies an existing EPUB. Both use JSZip and EPUB 3 navigation.

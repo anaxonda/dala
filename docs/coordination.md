@@ -1,3 +1,7 @@
+## 2026-12-20 · Phase 2 results
+
+The 13 extraction checks, seven golden comparisons and two mocked translation tests passed. The browser EPUBs retained 425 of 425 normalized tokens, seven links, seven titles and one image. Discussion sections are inline and navigation, language and forum creator differ. See docs/parity.md. Across 80 archived pages, Dala averaged 0.962 F1, Readability 0.960 and Trafilatura 0.946. See docs/comparison.md for sampling and scores.
+
 ## 2026-12-20 · Phase 1 verification
 
 The full suite passed all 472 tests with development Playwright installed. Seven compact synthetic captures reproduce normalized EPUBs recorded at b7484e7. The offline conversion API accepts captured HTML, API responses and images. HTTP calls use FetchTransport, with third-party SDK and Playwright internals separate. Install the server extra for FastAPI and Uvicorn. The first replay run failed five cases against a superseded mock interface. Switching replay to FetchTransport resolved them.
