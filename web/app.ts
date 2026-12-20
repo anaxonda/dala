@@ -193,6 +193,16 @@ async function prepareLink(href:string):Promise<Queued> {
       if(res.ok) page.html=await res.text()
     } catch { /* A failed fetch still belongs in the checklist. */ }
   }
+  // Some publishers allow direct, signed-out reading from other sites.
+  // Never use an opaque response or treat an HTTP error page as an article.
+  if (!extension && needsCapture(page) && url.protocol === 'https:' && url.hostname !== 'news.ycombinator.com') {
+    try {
+      const response = await network(href)
+      if (response.ok && /^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
+        page.html = await response.text()
+      }
+    } catch { checkJob() }
+  }
   return page
 }
 
@@ -399,7 +409,7 @@ async function convert(pages:Queued[],original=false) {
   const images=async(url:string)=>{
     const {hostname,protocol}=new URL(url)
     if(limited.has(hostname)) throw Error('Image host asked us to wait.')
-    if(!extension && (protocol!=='https:' || !['upload.wikimedia.org','i.ytimg.com','img.youtube.com'].includes(hostname))){
+    if(!extension && protocol!=='https:'){
       throw Error('Image unavailable in this capture.')
     }
     const response=await network(url)

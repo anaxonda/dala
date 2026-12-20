@@ -113,6 +113,19 @@ try {
         assert.match(await site.locator('#queue a').first().innerText(),/second/)
         assert.match(await site.locator('#queue li').first().innerText(),/1 image left out/)
         assert.equal(await site.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+        const blocked=await context.newPage()
+        await blocked.goto(origin+'/index.html?receive=isolated')
+        await blocked.getByText(/site blocked the bookmark/).waitFor()
+        await blocked.close()
+        const readable='https://example.org/public-post'
+        await context.route(readable,route=>route.fulfill({
+          contentType:'text/html',headers:{'access-control-allow-origin':'*'},
+          body:'<article><p>This public article allows readers on another site.</p></article>'
+        }))
+        await site.fill('#links',readable)
+        await site.click('#add')
+        await site.locator('#queue li').filter({hasText:readable}).getByText('Ready').waitFor()
+        await site.getByRole('button',{name:'Remove '+readable+' from the queue'}).click()
         const uncaptured=articleOrigin+'/uncaptured'
         await site.fill('#links',uncaptured)
         await site.getByRole('button',{name:'Download EPUB',exact:true}).click()

@@ -148,5 +148,6 @@ export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>v
     } catch(e){status(String(e))}
   }
   addEventListener('message',incoming)
-  opener?.postMessage({ready:id},'*')
+  if (opener) opener.postMessage({ready:id},'*')
+  else status('This site blocked the bookmark. Use the Dala extension to save the page.')
 }
