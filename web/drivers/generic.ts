@@ -123,6 +123,11 @@ function editorialCover(doc: Document, url: string) {
 
 export function extractGeneric(document: Document, url: string): Extracted {
   const doc = document.cloneNode(true) as Document
+  // A rendered Wikimedia fundraising dialog can be longer than the entire
+  // article. Exclude it before both readability scoring and media discovery.
+  if (/(^|\.)wikipedia\.org$/.test(new URL(url).hostname)) {
+    for (const notice of doc.querySelectorAll("#siteNotice, #frb-main, .frb-dialog")) notice.remove()
+  }
   const sourceTitle = articleTitle(doc)
   const bylineLinks = Array.from(doc.querySelectorAll("article a[rel~='author']")).map(plainText).filter(Boolean)
   const author = [...new Set(bylineLinks)].join(", ") || meta(doc, "author") || meta(doc, "article:author")

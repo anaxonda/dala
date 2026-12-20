@@ -422,3 +422,15 @@ test("does not turn video controls or a block page into an article", async () =>
   await assert.rejects(extract({url:"https://www.reddit.com/r/news/comments/123/post/",
     html:"<title>Reddit</title><div id='root'></div>"}), /Reddit/)
 })
+
+test("Wikipedia fundraising dialogs stay out of the article and translation", async () => {
+  const html = `<title>Drainage basin</title><div class="mw-page-container">
+    <div id="siteNotice"><div id="frb-main" aria-label="fundraising banner">
+      <p>${"Thank you for visiting Wikipedia. Please donate. ".repeat(90)}</p>
+      <img src="/fundraiser.png"></div></div>
+    <main><p>Drainage basin is a geographic term about rivers.</p></main>
+    <div class="frb-dialog"><p>Make a donation</p></div></div>`
+  const article = await extract({url:"https://simple.wikipedia.org/wiki/Drainage_basin", html})
+  assert.match(article.html, /geographic term/)
+  assert.doesNotMatch(article.html, /donat|fundraiser|Thank you/)
+})
