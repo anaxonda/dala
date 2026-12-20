@@ -14,6 +14,7 @@ const article = `<!doctype html>
 <style>html {scroll-behavior: smooth} body {width: 1200px}</style>
 <article><h1>Lazy article</h1>
 <p id="intro">An article is loading.</p>
+<div class="topic-post"><article id="post_1"><div class="cooked">Initial question</div></article></div>
 <div style="height: 1350px"></div><div id="lazy">Loading more text.</div>
 <div style="height: 900px"></div></article>
 <script>
@@ -22,6 +23,8 @@ const lazy = document.querySelector('#lazy');
 const observer = new IntersectionObserver(entries => {
   if (!entries.some(entry => entry.isIntersecting)) return;
   observer.disconnect();
+  document.querySelector('.topic-post').innerHTML='<article id="post_2"><div class="cooked">Later reply</div></article>';
+  history.replaceState({}, '', '/article/2');
   fetch('/lazy').then(response => response.text()).then(text => {
     lazy.innerHTML = text;
   });
@@ -91,6 +94,9 @@ test('bookmarklet settles once, restores scrolling, and respects touch handoff',
         const target = await popup
         await target.waitForFunction(() => Boolean(window.captured))
         const payload = await target.evaluate(() => window.captured)
+        assert.equal(payload.url, origin + '/article')
+        assert.match(payload.html, /Initial question[\s\S]*Later reply/)
+        assert.equal(payload.html.match(/Later reply/g).length, 1)
         assert.match(payload.html, /Initial content has settled\./)
         assert.match(payload.html, /Scroll-loaded paragraph\./)
         assert.match(payload.images[origin + '/illustration.svg'], /^data:image\/svg\+xml;base64,/)

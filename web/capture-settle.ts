@@ -2,7 +2,7 @@ const maxWait = 2500
 const maxStops = 12
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-export async function settlePage() {
+export async function settlePage(onStop = () => {}) {
   const start = performance.now()
   const deadline = start + maxWait
   let activity = start
@@ -30,6 +30,7 @@ export async function settlePage() {
     resources?.observe({entryTypes: ['resource']})
     await waitForQuiet(start + 600, 250)
     // Sample the initial page height. New content at the end cannot extend the pass.
+    onStop()
     const bottom = (scroller?.scrollHeight ?? 0) - window.innerHeight
     if (bottom > 0 && window.innerHeight > 0) {
       const stops = Math.min(maxStops, Math.ceil(bottom / (window.innerHeight * 0.8)) + 1)
@@ -37,10 +38,12 @@ export async function settlePage() {
         scrolled = true
         window.scrollTo({left: scrollX, top: bottom * stop / (stops - 1), behavior: 'instant'})
         await delay(75)
+        onStop()
       }
     }
     noteActivity()
     await waitForQuiet(deadline, 450)
+    onStop()
   } finally {
     mutations.disconnect()
     resources?.disconnect()

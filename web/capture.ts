@@ -17,9 +17,23 @@ async function capture(target:URL,shell:boolean) {
   // Touch browsers may suspend article requests as soon as a new tab takes focus.
   const touch=navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse)').matches
   // Opening the receiver can suspend scroll-triggered rendering in the article.
-  await settlePage().catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
+  const originalUrl=location.href
+  // Discourse recycles rows and updates the address as the reader scrolls.
+  const posts=new Map<number,Element>()
+  function rememberPosts(){
+    for(const row of document.querySelectorAll('.topic-post')){
+      const match=row.querySelector('[id^="post_"]')?.id.match(/^post_(\d+)$/) ??
+        row.id.match(/^post_(\d+)$/)
+      if(match && row.querySelector('.cooked')) posts.set(Number(match[1]),row.cloneNode(true) as Element)
+    }
+  }
+  await settlePage(rememberPosts).catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
   const root=document.documentElement
   const clone=root.cloneNode(true) as HTMLElement
+  if(posts.size>clone.querySelectorAll('.topic-post .cooked').length){
+    for(const row of clone.querySelectorAll('.topic-post')) row.remove()
+    for(const number of [...posts.keys()].sort((a,b)=>a-b)) clone.querySelector('body')?.append(posts.get(number)!)
+  }
   let tab=touch?null:window.open('',windowName)
   const responses:Record<string,string>={}, images:Record<string,string>={}
   const sources=new Map<string,string>()
@@ -41,7 +55,7 @@ async function capture(target:URL,shell:boolean) {
       }
     }
   }
-  prepare(clone,document.baseURI,root)
+  prepare(clone,document.baseURI,posts.size ? undefined : root)
 
   async function load(url:string) {
     const r=await fetch(url,{signal:AbortSignal.timeout(12000)})
@@ -59,7 +73,7 @@ async function capture(target:URL,shell:boolean) {
     }
   }
 
-  const source=new URL(location.href)
+  const source=new URL(originalUrl)
   source.hash=''
   await Promise.allSettled([
     collectSubstack(source,responses,load),
@@ -128,7 +142,7 @@ async function capture(target:URL,shell:boolean) {
     if(!images[src] && images[fallback]) images[src]=images[fallback]
     if(!images[src]) missing++
   }
-  const page={url:location.href,html:clone.outerHTML,responses,images,missing}
+  const page={url:originalUrl,html:clone.outerHTML,responses,images,missing}
 
   function send(targetTab:Window) {
     let sent=false
