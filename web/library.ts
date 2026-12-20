@@ -1,0 +1,174 @@
+// The public module creates this engine lazily, with a private DOM in workers.
+import { discoverFeedLinks, extractWithContent, type ContentOptions } from "./content.ts"
+import { makeBook } from "./epub.ts"
+import { renderPrintHtml, type PdfPageSize } from "./output.ts"
+import { summarize, translate, type TranslationOptions } from "./translate.ts"
+import type { Article, Capture, Fetcher } from "./types.ts"
+
+interface Job {
+  onProgress?: (done: number, total: number, message: string) => void
+  signal?: AbortSignal
+  fetcher?: (url: string, init: RequestInit) => Promise<Response>
+}
+type Service = Partial<TranslationOptions> & {provider: string}
+interface Options extends Job {
+  title?: string
+  comments?: "all" | "only" | "none"
+  hnLookup?: boolean
+  thumbnails?: boolean
+  archive?: boolean
+  images?: "full" | "balanced" | "compact" | "none"
+  grayscale?: boolean
+  dates?: {start?: string, end?: string, newestFirst?: boolean}
+  forum?: boolean | {pages?: string, maxPages?: number}
+  summary?: Service | boolean
+  translation?: Service & {targetLanguage?: string}
+}
+
+function failure(code: string, message: string) {
+  return Object.assign(new Error(message), {code})
+}
+
+function check(job: Job) {
+  if (job.signal?.aborted) throw failure("cancelled", "Cancelled.")
+}
+
+async function run<T>(job: Job, action: () => Promise<T>) {
+  check(job)
+  try {
+    const value = await action()
+    check(job)
+    return value
+  } catch (error) {
+    check(job)
+    if (error instanceof Error && "code" in error && typeof error.code === "string") throw error
+    const message = error instanceof Error ? error.message : "Could not make the book."
+    const code = /429|rate limit/i.test(message) ? "rate-limit" : /402|credit/i.test(message) ? "credit"
+      : /401|API key/i.test(message) ? "key" : "content"
+    throw failure(code, message)
+  }
+}
+
+function source(value: string) {
+  try {
+    const url = new URL(value)
+    if (/^https?:$/.test(url.protocol) && !url.username && !url.password) return url
+  } catch { /* Give the same advice for invalid and unsupported links. */ }
+  throw failure("url", "Enter a full web address starting with https:// or http://.")
+}
+
+function network(job: Job): Fetcher {
+  const limited = new Set<string>()
+  return async value => {
+    check(job)
+    const url = source(value)
+    const tooMany = () => failure("rate-limit", "This site needs a break. Try again later.")
+    if (limited.has(url.host)) throw tooMany()
+    const timeout = AbortSignal.timeout(20000)
+    const signal = job.signal ? AbortSignal.any([job.signal, timeout]) : timeout
+    const response = await (job.fetcher ?? fetch)(url.href, {signal, credentials:"omit", referrerPolicy:"no-referrer"})
+    if (response.status === 429) {
+      limited.add(url.host)
+      throw tooMany()
+    }
+    check(job)
+    return response
+  }
+}
+
+export async function capture(value: string, job: Job = {}): Promise<Capture> {
+  return run(job, async () => {
+    const url = source(value)
+    const get = network(job)
+    job.onProgress?.(0, 1, "Reading the page")
+    try {
+      const item = url.hostname === "news.ycombinator.com" && url.pathname === "/item" && url.searchParams.get("id")
+      const api = item && /^\d+$/.test(item) ? "https://hn.algolia.com/api/v1/items/" + item : undefined
+      const response = await get(api ?? url.href)
+      if (!response.ok) throw Error()
+      const body = await response.text()
+      if (!body.trim()) throw Error()
+      job.onProgress?.(1, 1, "Page added")
+      return api ? {url:url.href, responses:{[api]:body}} : {url:url.href, html:body}
+    } catch (error) {
+      check(job)
+      if (error instanceof Error && "code" in error && error.code === "rate-limit") throw error
+      throw failure("cors", "This page could not be read here. Open it and use the bookmark or the Dala extension.")
+    }
+  })
+}
+
+function service(options: Service, target?: string): TranslationOptions {
+  return {model:"", key:"", endpoint:"", language:target ?? "", scope:"article-captions", display:"underneath",
+          ...options, llmProvider:undefined, cache:false}
+}
+
+export async function makeEpub(captures: Capture[], options: Options = {}) {
+  return run(options, async () => {
+    if (!captures.length) throw failure("empty", "Add at least one page.")
+    const get = network(options)
+    const forum = typeof options.forum === "object" ? options.forum : undefined
+    const content: ContentOptions = {
+      noComments:options.comments === "none", commentsOnly:options.comments === "only",
+      hnComments:options.hnLookup, archive:options.archive, thumbnails:options.thumbnails,
+      forum:!!options.forum, forumPages:forum?.pages, maxForumPages:forum?.maxPages,
+      feed:!!options.dates, startDate:options.dates?.start, endDate:options.dates?.end,
+      newestFirst:options.dates?.newestFirst,
+    }
+    const saved = new Map(captures.map(page => [source(page.url).href, page]))
+    const pages = options.dates
+      ? (await discoverFeedLinks([...saved.keys()], content, async url => {
+          const html = saved.get(url)?.html
+          return html ? new Response(html) : get(url)
+        })).map(url => saved.get(url) ?? {url})
+      : captures
+    const omitted: {url:string, what:string, why:string}[] = []
+    const chapters: {page:Capture, article:Article}[] = []
+    const total = pages.length + 1
+    const translation = options.translation && service(options.translation, options.translation.targetLanguage)
+    const summary = options.summary === true ? translation : options.summary || undefined
+    if (options.summary && !summary) throw failure("key", "Choose an AI service and enter your key for summaries.")
+    for (const [index, page] of pages.entries()) {
+      options.onProgress?.(index, total, "Reading " + page.url)
+      check(options)
+      let article: Article
+      try {
+        article = await extractWithContent(page, content, get)
+      } catch (error) {
+        check(options)
+        if (pages.length === 1) throw error
+        omitted.push({url:page.url, what:"page", why:error instanceof Error ? error.message : "Could not read this page."})
+        continue
+      }
+      if (article.missingLinkedArticle) omitted.push({
+        url:article.missingLinkedArticle, what:"article", why:"Open the article and add it with the bookmark or extension.",
+      })
+      if (summary) article = await summarize(article, service(summary), options.signal)
+      if (translation) article = await translate(article, translation, options.signal)
+      chapters.push({article, page})
+    }
+    if (!chapters.length) throw failure("empty", "No readable pages were found.")
+    options.onProgress?.(total - 1, total, "Making the book")
+    check(options)
+    const title = options.title?.trim() || (chapters.length === 1 ? chapters[0].article.title : "Reading list")
+    const result = await makeBook(title, chapters, get, translation?.display === "replace" ? translation.language : undefined, {
+      noImages:options.images === "none", imagePreset:options.images === "none" ? undefined : options.images ?? "balanced",
+      grayscale:options.grayscale,
+    })
+    result.missingByChapter.forEach((count, i) => {
+      if (count) omitted.push({url:chapters[i].page.url, what:"images", why:`${count} image(s) could not be saved.`})
+    })
+    check(options)
+    options.onProgress?.(total, total, "Book ready")
+    return {epub:new Uint8Array(result.bytes), omitted}
+  })
+}
+
+export async function printHtml(epub: Uint8Array, size: PdfPageSize = "letter", job: Job = {}) {
+  return run(job, async () => {
+    job.onProgress?.(0, 1, "Preparing print pages")
+    const html = await renderPrintHtml(new Uint8Array(epub).buffer, size)
+    job.onProgress?.(1, 1, "Ready to print")
+    return html
+  })
+}

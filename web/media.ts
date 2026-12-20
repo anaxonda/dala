@@ -178,9 +178,11 @@ function detectImageType(bytes: Uint8Array): string | undefined {
 }
 
 function sanitizeSvg(bytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
-  const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml")
+  // The worker parser has no native DOM for DOMPurify to sanitize.
+  if (typeof globalThis.document === "undefined") return
+  const doc = new globalThis.DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml")
   if (doc.documentElement.localName !== "svg" || doc.querySelector("parsererror")) return
-  const clean = createDOMPurify(window).sanitize(doc.documentElement, {
+  const clean = createDOMPurify(globalThis.window).sanitize(doc.documentElement, {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: ["a", "style", "script", "image", "feImage", "foreignObject", "animate", "set"],
     FORBID_ATTR: ["style", "xml:base"],
@@ -198,7 +200,7 @@ function sanitizeSvg(bytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
       }
     }
   }
-  return new TextEncoder().encode(new window.XMLSerializer().serializeToString(svg))
+  return new TextEncoder().encode(new globalThis.window.XMLSerializer().serializeToString(svg))
 }
 
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
@@ -209,6 +211,24 @@ function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   return bytes
+}
+
+function imageCanvas(width: number, height: number): HTMLCanvasElement | OffscreenCanvas | undefined {
+  if (typeof globalThis.document === "undefined") {
+    if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(width, height)
+    return
+  }
+  const canvas = globalThis.document.createElement("canvas")
+  canvas.width = width
+  canvas.height = height
+  return canvas
+}
+
+function encodeCanvas(
+  canvas: HTMLCanvasElement | OffscreenCanvas, type = "image/png", quality?: number,
+): Promise<Blob | null> {
+  if ("convertToBlob" in canvas) return canvas.convertToBlob({ type, quality })
+  return new Promise(resolve => canvas.toBlob(resolve, type, quality))
 }
 
 export async function imageData(src: string, page: Capture, fetcher?: Fetcher): Promise<ImageAsset | undefined> {
@@ -241,11 +261,11 @@ export async function imageData(src: string, page: Capture, fetcher?: Fetcher): 
   if (type === "image/avif") {
     const image = await createImageBitmap(new Blob([bytes], { type }))
     try {
-      const canvas = document.createElement("canvas")
-      canvas.width = image.width
-      canvas.height = image.height
-      canvas.getContext("2d")?.drawImage(image, 0, 0)
-      const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve))
+      const canvas = imageCanvas(image.width, image.height)
+      const context = canvas?.getContext("2d")
+      if (!canvas || !context) return
+      context.drawImage(image, 0, 0)
+      const png = await encodeCanvas(canvas)
       if (png?.size) return { type: "image/png", bytes: new Uint8Array(await png.arrayBuffer()), extension: "png" }
     } finally {
       image.close()
@@ -266,6 +286,7 @@ async function rasterize(
     let width: number
     let height: number
     if (asset.type === "image/svg+xml") {
+      if (typeof globalThis.document === "undefined") return asset
       objectUrl = URL.createObjectURL(source)
       const img = new Image()
       img.src = objectUrl
@@ -281,11 +302,9 @@ async function rasterize(
     }
     const scale = Math.min(1, limit / Math.max(width, height))
     if (!force && !grayscale && scale === 1 && type === asset.type) return asset
-    const canvas = document.createElement("canvas")
-    canvas.width = Math.max(1, Math.round(width * scale))
-    canvas.height = Math.max(1, Math.round(height * scale))
-    const context = canvas.getContext("2d")
-    if (!context) return asset
+    const canvas = imageCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)))
+    const context = canvas?.getContext("2d")
+    if (!canvas || !context) return asset
     if (type === "image/jpeg") {
       context.fillStyle = "#fff"
       context.fillRect(0, 0, canvas.width, canvas.height)
@@ -299,7 +318,7 @@ async function rasterize(
       }
       context.putImageData(pixels, 0, 0)
     }
-    const output = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality))
+    const output = await encodeCanvas(canvas, type, quality)
     if (!output?.size) return asset
     if (!force && !grayscale && scale === 1 && output.size >= asset.bytes.length) return asset
     return { type: output.type, extension: output.type.slice(6), bytes: new Uint8Array(await output.arrayBuffer()) }

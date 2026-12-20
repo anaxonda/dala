@@ -1,6 +1,7 @@
-import createDOMPurify from "dompurify"
 import JSZip from "jszip"
+import { escapeHtml } from "./drivers/shared.ts"
 import { imageForPrint } from "./media.ts"
+import { sanitizeFragment, serializeWorkerHtml } from "./worker-sanitize.ts"
 
 export type PdfPageSize = "letter" | "a4" | "ereader"
 
@@ -27,10 +28,11 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     .filter((path): path is string => Boolean(path))
   if (!paths.length) throw new Error("This book has no printable chapters.")
   const sections = new Map(paths.map((path, index) => [path, `chapter-${index + 1}`]))
-  const doc = document.implementation.createHTMLDocument(pkg.getElementsByTagName("dc:title")[0]?.textContent || "Dala")
+  const doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html")
+  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent || "Dala"
   const csp = doc.createElement("meta")
-  csp.httpEquiv = "Content-Security-Policy"
-  csp.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+  csp.setAttribute("http-equiv", "Content-Security-Policy")
+  csp.setAttribute("content", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
   doc.head.prepend(csp)
   const style = doc.createElement("style")
   const paper = pageStyles[size] ?? pageStyles.letter
@@ -55,14 +57,12 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     .dala-translation { font-style: italic; }
   `
   doc.head.append(style)
-  const clean = createDOMPurify(window)
   const imageCache = new Map<string, string>()
   for (const [path, id] of sections) {
     const text = await zip.file(path)?.async("string")
     const body = text && parser.parseFromString(text, "application/xhtml+xml").querySelector("body")
     if (!body) throw new Error("A chapter is unavailable for printing.")
-    const fragment = clean.sanitize(body.innerHTML, {
-      RETURN_DOM_FRAGMENT: true,
+    const fragment = sanitizeFragment(body.innerHTML, {
       USE_PROFILES: { html: true },
       FORBID_TAGS: ["base", "link", "meta", "style", "iframe", "form", "input", "button", "audio", "video", "source", "track"],
       FORBID_ATTR: ["style", "srcset", "autofocus", "ping"],
@@ -90,14 +90,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
         const packaged = new Uint8Array(await file.async("uint8array"))
         const printing = await imageForPrint({ type, extension: type.slice(6), bytes: packaged })
         // JSZip already exposes a fast base64 conversion for unmodified assets.
-        const base64 = printing.bytes === packaged
-          ? await file.async("base64")
-          : await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result).split(",", 2)[1])
-            reader.onerror = () => reject(reader.error)
-            reader.readAsDataURL(new Blob([printing.bytes], { type: printing.type }))
-          })
+        const base64 = printing.bytes === packaged ? await file.async("base64") : encodeBase64(printing.bytes)
         data = `data:${printing.type};base64,${base64}`
         imageCache.set(src, data)
       }
@@ -109,7 +102,16 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     section.append(fragment)
     doc.body.append(section)
   }
-  return "<!doctype html>" + doc.documentElement.outerHTML
+  const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
+  return `<!doctype html><html><head>${doc.head.innerHTML}<title>${escapeHtml(title)}</title></head>${body}</html>`
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = ""
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  }
+  return btoa(binary)
 }
 
 export async function printBook(bytes: ArrayBuffer, size?: PdfPageSize): Promise<void> {

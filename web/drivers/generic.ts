@@ -1,6 +1,6 @@
 import { Readability } from "@mozilla/readability"
-import createDOMPurify from "dompurify"
 import { prepareMedia } from "../media.ts"
+import { sanitizeHtml } from "../worker-sanitize.ts"
 import { escapeHtml, articleTitle, meta, parseHtml, plainText, webUrl } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
 
@@ -33,7 +33,7 @@ export function sanitizeArticle(
   if (cover && !Array.from(doc.images).some(img => imageIdentity(img.getAttribute("src"), url) === cover.identity)) {
     doc.body.prepend(cover.image)
   }
-  return createDOMPurify(window).sanitize(doc.body.innerHTML, {
+  return sanitizeHtml(doc.body.innerHTML, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [
       "base", "button", "form", "iframe", "input", "link", "meta", "noscript", "object", "script",

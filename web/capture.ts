@@ -2,15 +2,21 @@ import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts
 import { prepareMedia } from './media.ts'
 
 const script=document.currentScript as HTMLScriptElement | null
-if(script?.src) void capture(new URL('index.html',script.src))
+if(script?.src){
+  const shell=script.dataset.dalaTarget
+  const target=new URL(shell || 'index.html',script.src)
+  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell))
+}
 
-async function capture(target:URL) {
+async function capture(target:URL,shell:boolean) {
   const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
   const root=document.documentElement
-  target.searchParams.set('receive',id)
+  if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
+  else target.searchParams.set('receive',id)
+  const windowName=shell?'_blank':'dala'
   // Touch browsers may suspend article requests as soon as a new tab takes focus.
   const touch=navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse)').matches
-  let tab=touch?null:window.open('','dala')
+  let tab=touch?null:window.open('',windowName)
   const clone=root.cloneNode(true) as HTMLElement
   const responses:Record<string,string>={}, images:Record<string,string>={}
   const sources=new Map<string,string>()
@@ -140,7 +146,7 @@ async function capture(target:URL) {
     navigation=window.setTimeout(navigate,1000)
   }
   function open(){
-    tab=window.open('','dala')
+    tab=window.open('',windowName)
     if(tab) send(tab)
     return Boolean(tab)
   }

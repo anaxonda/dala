@@ -2,7 +2,7 @@ import type { Capture } from './types.ts'
 
 // This function is serialized as the installed bookmark. Keep its handoff
 // compatible with future capture.js releases and the existing extension bridge.
-function loadCapture(site:string) {
+function loadCapture(site:string, asset?:string) {
   const root=document.documentElement
   const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
   function listen(tab:Window, origin:string, handler:(data:{ok?:boolean})=>void) {
@@ -13,7 +13,7 @@ function loadCapture(site:string) {
       }
     })
   }
-  if(root.dataset.dala==='1'){
+  if(!asset && root.dataset.dala==='1'){
     const fail=()=>alert('Dala could not add this page.')
     const timer=setTimeout(fail,10000)
     listen(window,location.origin,data=>{
@@ -25,9 +25,12 @@ function loadCapture(site:string) {
   const script=document.createElement('script')
   function fallback() {
     function send() {
-      const tab=open(site+'index.html?receive='+id)
+      const receiver=new URL(asset?site:site+'index.html')
+      if(asset) receiver.search+=(receiver.search?'&':'?')+'__dala_receive='+id
+      else receiver.searchParams.set('receive',id)
+      const tab=open(receiver.href)
       if(!tab) return
-      const target=new URL(site).origin
+      const target=receiver.origin
       listen(tab,target,()=>{
         const clone=root.cloneNode(true) as Element
         clone.querySelectorAll('input,textarea,script,iframe').forEach(node=>node.remove())
@@ -44,24 +47,65 @@ function loadCapture(site:string) {
   script.onerror=fallback
   script.referrerPolicy='no-referrer'
   try{
-    script.src=site+'capture.js'
+    if(asset) script.dataset.dalaTarget=site
+    script.src=asset ?? site+'capture.js'
     root.append(script)
   }catch{fallback()}
 }
 
-export function bookmarklet(site:string){
-  const script='void ('+loadCapture.toString()+')('+JSON.stringify(new URL('.',site).href)+')'
+export function bookmarklet(site:string, asset?:URL){
+  const args=asset?[site,asset.href]:[new URL('.',site).href]
+  const script='void ('+loadCapture.toString()+')('+args.map(arg=>JSON.stringify(arg)).join(',')+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
+}
+
+export function receiveCapture(
+  id:string,
+  add:(page:Capture)=>void|Promise<void>,
+  status:(message:string)=>void,
+  reusable=false,
+){
+  let initialized=false
+  let pending:{id:string;source:MessageEventSource;origin:string}|undefined
+
+  async function incoming(e:MessageEvent){
+    if(!e.source || !/^https?:\/\//.test(e.origin)) return
+    const source=e.source as Window
+    if(typeof e.data?.probe==='string'){
+      if((initialized && !reusable) || (!initialized && e.data.probe!==id)) return
+      pending={id:e.data.probe,source,origin:e.origin}
+      source.postMessage({ready:pending.id},e.origin)
+      return
+    }
+    if(!e.data?.page) return
+    const matchesProbe=pending && e.data.id===pending.id && source===pending.source && e.origin===pending.origin
+    const fromOpener=!initialized && source===opener && e.data.id===id
+    if(!matchesProbe && !fromOpener) return
+    initialized=true
+    pending=undefined
+    try{
+      const {page}=e.data
+      if(new URL(page.url).origin!==e.origin || typeof page.html!=='string') throw Error('Invalid page capture.')
+      const missing=page.missing ?? e.data.missing // Existing bookmarks send this outside the page.
+      await add({
+        url:page.url,html:page.html,images:page.images,responses:page.responses,
+        missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0
+      })
+      source.postMessage({received:e.data.id},e.origin)
+    } catch(e){status(String(e))}
+  }
+  addEventListener('message',incoming)
+  if (opener) opener.postMessage({ready:id},'*')
+  else status('This site blocked the bookmark. Use the Dala extension to save the page.')
+  return ()=>removeEventListener('message',incoming)
 }
 
 export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>void){
   const id=new URLSearchParams(location.search).get('receive')
   if(!id) return status('Run Add to Dala from an article tab.')
   window.name='dala'
-  let initialized=false
   let closeTimer:number|undefined
-  let pending: {id:string; source:MessageEventSource; origin:string}|undefined
   let holdsQueue=false
   const persisted=()=> (document.getElementById('persist') as HTMLInputElement).checked
   const peers=typeof BroadcastChannel==='function' ? new BroadcastChannel('dala:receive') : undefined
@@ -115,39 +159,14 @@ export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>v
     })
   }
 
-  async function incoming(e:MessageEvent){
-    if(!e.source || !/^https?:\/\//.test(e.origin)) return
-    const source=e.source as Window
-    if(typeof e.data?.probe==='string'){
-      if(!initialized && e.data.probe!==id) return
-      pending={id:e.data.probe,source,origin:e.origin}
-      source.postMessage({ready:pending.id},e.origin)
-      return
-    }
-    if(!e.data?.page) return
-    const matchesProbe=pending && e.data.id===pending.id && source===pending.source && e.origin===pending.origin
-    const fromOpener=!initialized && source===opener && e.data.id===id
-    if(!matchesProbe && !fromOpener) return
-    initialized=true
-    pending=undefined
+  receiveCapture(id,async capture=>{
     clearTimeout(closeTimer)
-    try{
-      const {page}=e.data
-      if(new URL(page.url).origin!==e.origin || typeof page.html!=='string') throw Error('Invalid page capture.')
-      const missing=page.missing ?? e.data.missing // Existing bookmarks send this outside the page.
-      const capture:Capture={url:page.url,html:page.html,images:page.images,responses:page.responses,
-        missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0}
-      const forwarded=await forward(capture)
-      if(!forwarded){
-        const count=await add(capture)
-        holdsQueue=true
-        acknowledge(count,capture.missing)
-      }
-      source.postMessage({received:e.data.id},e.origin)
-      if(persisted() || forwarded) closeTimer=window.setTimeout(()=>window.close(),1000)
-    } catch(e){status(String(e))}
-  }
-  addEventListener('message',incoming)
-  if (opener) opener.postMessage({ready:id},'*')
-  else status('This site blocked the bookmark. Use the Dala extension to save the page.')
+    const forwarded=await forward(capture)
+    if(!forwarded){
+      const count=await add(capture)
+      holdsQueue=true
+      acknowledge(count,capture.missing)
+    }
+    if(persisted() || forwarded) closeTimer=window.setTimeout(()=>window.close(),1000)
+  },status,true)
 }

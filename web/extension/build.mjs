@@ -54,7 +54,7 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
             outfile: fileURLToPath(new URL("content.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
-        cp(site, new URL("app/", output), {recursive: true}),
+        cp(site, new URL("app/", output), {recursive: true, filter: source => !source.endsWith("/lib")}),
         build({
             entryPoints: [fileURLToPath(new URL("background.js", shared))],
             outfile: fileURLToPath(new URL("engine-bridge.js", output)),

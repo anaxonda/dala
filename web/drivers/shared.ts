@@ -35,8 +35,8 @@ export const escapeHtml = (value: string): string =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!)
 
 export function decodeEntities(value: string): string {
-  return parseHtml(`<textarea>${value.replace(/</g, "&lt;")}</textarea>`)
-    .querySelector("textarea")!.value
+  return parseHtml(`<span>${value.replace(/</g, "&lt;")}</span>`)
+    .querySelector("span")!.textContent ?? ""
 }
 
 export function meta(doc: Document | undefined, name: string): string | undefined {

@@ -1,8 +1,8 @@
 import JSZip from 'jszip'
-import createDOMPurify from 'dompurify'
 import { webUrl } from './drivers/shared.ts'
 import { imageData, optimizeImage, type ImageOptions } from './media.ts'
 import type { Article, Capture, Fetcher } from './types.ts'
+import { sanitizeFragment } from './worker-sanitize.ts'
 
 const xml = (s: string) => s.replace(/[&<>"]/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]!))
@@ -110,7 +110,6 @@ export async function makeBook(
   const toc: TocEntry[] = []
   const assets = new Map<string,string>()
   const missingByChapter: number[] = []
-  const purifier = createDOMPurify(window)
   const savedAt = new Date().toISOString()
   const preferredLanguage = lang && lang !== 'und' ? lang : undefined
   const languages = [...new Set(chapters.map(c=>c.article.language || 'en'))]
@@ -170,8 +169,7 @@ export async function makeBook(
   }
 
   for (const [i,{article,page}] of chapters.entries()) {
-    const fragment = purifier.sanitize(article.html, {
-      RETURN_DOM_FRAGMENT:true,
+    const fragment = sanitizeFragment(article.html, {
       FORBID_TAGS:['svg','math','style','form','input','button','audio','video','source','track','link','meta','base'],
       ALLOWED_ATTR:['class','src','href','alt','title','id','colspan','rowspan','lang','dir','epub:type','role','data-dala-image-fallback'],
       ALLOW_DATA_ATTR:false,
