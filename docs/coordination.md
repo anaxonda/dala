@@ -13,13 +13,19 @@
 | --- | --- | --- |
 | A. HN 50945257 | Done for the extension, partial for pasted links | Extension recovered the three images, article, metadata and linked comments. Standalone reports the blocked article and offers Add to Dala or the extension. The saved API result lacked one of the 95 master comments. |
 | B. Reader | Done | Synced plain mode from 091262e, hid unknown language, added book details and chapter links, integrated the Dala back button, and compared with MuPDF. |
-| C. Queue and copy | Done | One main download button, pending links included, editing and selection, one Options section, shorter storage text. |
-| D. Current page, queue, selected and all tabs, bundle and title | Done in extension | Tab enumeration and direct tab access are unavailable to the standalone site. |
-| EPUB, print PDF, images, thumbnails | Partial | Three print sizes and image presets, grayscale and text-only books. PDF uses the OS print dialog. Video images use available YouTube stills. |
-| Filters, feeds, forums, HN lookup, archive | Partial | Supported for recognized sources. Feed history, missing API data, pagination and cross-site rules can limit results. |
-| Translation and summary | Partial | Four layouts, three scopes, languages, glossary, cache, test, fallback and summary implemented. Provider availability and reader popup support vary. All round 3 provider checks used mocks. |
-| Cookies and challenge handling | Partial | Extension can use the signed-in session and open blocked links. The site cannot inspect other tabs or other sites’ cookies. |
-| Progress and recovery | Partial | Cancel, finish, retry and export original verified in the reading queue tab. Browser jobs lack durable server checkpoints. |
+| C. Queue and copy | Done | Paste links and download in one step. Add links is optional. Format and PDF size stay visible when needed. Other settings share one Options section. The storage note covers new pages and books. |
+| D. Current Page and Queue popup | Done | The build reuses the published popup. Download a page directly or add the current, selected or all tabs. Page and bundle titles are editable. |
+| Read other tabs or their cookies from the site | Not possible in a standalone browser page | Browser permissions isolate sites. Use the extension for tab access and requests with cookies, or use Add to Dala on an open page. |
+| Queue editing and bundle | Done | Paste, edit, select all, delete selected, clear and download the queue as one book. |
+| EPUB and image options | Done | Compact, balanced, full, no images and grayscale. Blocked images are reported. |
+| PDF and video thumbnails | Partial | Print to PDF requests Letter, A4 or e-reader size. The print dialog decides final output. Video images use available YouTube stills. |
+| No comments, comments only and AI summary | Done | Applies to recognized discussion sections. Summaries use the user’s AI key. |
+| HN discussion lookup and Archive.org | Partial | Matching URLs, snapshots and readable responses are required. |
+| Feed dates, newest first, forum page list and maximum | Partial | Feed history, dates and accessible pagination links limit results. |
+| Translation controls | Done | Source and target, AI, AI with Google backup, Google, four layouts, three scopes, glossary, test, save and clear. Round 3 used mocks. |
+| Translation services and popup footnotes | Partial | Provider access and reader support vary. The browser adapter lacks Anthropic. |
+| Cookies and blocked pages | Partial | The extension can use site cookies and open blocked pages. Verification may require user action. |
+| Progress and recovery | Partial | Progress bar, cancel, finish available, retry skipped and export original work in the queue tab. Retry creates another book. Closing the tab loses work in progress. |
 
 The [feature matrix](parity-features.md) gives the details. Three engines passed at desktop and touch widths. Both unpacked extensions and all three archive checks passed. Final live medians remain below the proposed 98% cutoff. Keep master unchanged.
 

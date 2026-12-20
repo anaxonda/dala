@@ -56,6 +56,22 @@ Row numbers refer to the [full three-way table](parity-live.md#per-page-results)
 
 The reader uses [plain-book mode from bitextual-epub 091262e](../web/vendor/README.md). It shows sources, authors, saved time and chapter links even when the user supplies a bundle title. It suppresses unknown language codes, hides bilingual layouts for plain books and puts the Dala back button in the toolbar. [Compare the master and browser books in MuPDF and Dala](parity-samples/README.md#owners-hacker-news-link). The readers reflow the same content differently.
 
+## What the published popup can do without Python
+
+The extension keeps master’s Current Page and Queue layout. It uses the Python server when connected and runs the browser engine when offline from the server. Both paths accept titles, individual pages and bundles. The standalone site lets you paste links and download in one step. Choose Add links first to edit or remove pages. Format and PDF page size are beside the title. Other settings are under Options.
+
+| Feature | Limit and reason |
+| --- | --- |
+| Tabs and signed-in pages | Only an extension can list selected or all tabs and request access to other sites. A website cannot inspect other tabs or read their cookies. Run Add to Dala on an open page to share what you can see. The extension can open a blocked page for verification. The user needs to complete the check. |
+| PDF | The browser uses Print → Save as PDF. Dala requests Letter, A4 or a 90 × 120 mm e-reader page. The print dialog controls available sizes and final pagination. |
+| Images and video | Compact, balanced, full, grayscale and no images work. Browser access rules can prevent downloading images. Video thumbnails use three predefined YouTube stills when available. They do not sample arbitrary points in a video. |
+| Discussions and archives | Comment filters depend on recognizable discussion sections. HN lookup needs a matching URL in Algolia. Archive.org needs an accessible snapshot. Cross-origin rules can block either lookup or the linked article. |
+| Feeds and forums | Date filters and newest-first sorting use dated feed entries. Older posts can be absent from the feed. Forum lists and page limits work where Dala can follow accessible same-site page links. |
+| Translation and AI summary | All requested layouts, scopes, glossary and cache tools are present. The provider must accept browser requests. The browser adapter lacks Anthropic support. Footnote popups depend on the reader. AI requests use the user’s key. |
+| Progress and recovery | The reading queue shows progress and supports cancel, finish available, retry skipped and export without translation. Retry creates a separate book. Closing the tab loses in-flight work because browser jobs have no persistent checkpoints. |
+
+The [control-by-control comparison](parity-features.md) separates restrictions on ordinary websites from limitations of the current implementation.
+
 ## Browser limits and verification
 
 The installed bookmark is **1,119 bytes** at the production URL, slightly over the 1 KB aim. It checks for the extension first and otherwise loads capture.js from Dala. That file can change without a bookmark update. Legacy inline bookmarks still work and retain their original logic. The loader keeps a small snapshot fallback, popup retry, origin checks and extension acknowledgement.
