@@ -22,6 +22,8 @@ from playwright.sync_api import sync_playwright
 
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
+PAGES_ORIGIN = "https://anaxonda.github.io"
+CAPABILITIES = ["capture", "cookies", "tabs"]
 ARTICLE_TITLE = "An article captured by Dala"
 CAPTURED_TEXT = "This paragraph came from the rendered page."
 CAPTURED_LARGE_TEXT = "This paragraph came from the oversized rendered page."
@@ -46,6 +48,49 @@ BOOKMARKLET = """() => new Promise(resolve => {
     window.postMessage({type: 'dala:add', id: 'test'}, location.origin);
     setTimeout(() => resolve(false), 5000);
 })"""
+
+PAGE_BRIDGE = """probeAdd => new Promise(resolve => {
+    const result = {pong: null, added: null};
+    const receive = event => {
+        if (event.source !== window || event.origin !== location.origin) return;
+        if (event.data?.type === 'dala:pong') result.pong = event.data;
+        if (event.data?.type === 'dala:added' && event.data.id === 'privacy-check') {
+            result.added = event.data;
+        }
+    };
+    window.addEventListener('message', receive);
+    window.postMessage({type: 'dala:ping'}, location.origin);
+    if (probeAdd) window.postMessage({type: 'dala:add', id: 'privacy-check'}, location.origin);
+    setTimeout(() => {
+        window.removeEventListener('message', receive);
+        resolve({
+            ...result,
+            marker: document.documentElement.dataset.dalaExtension ?? null,
+            legacyMarker: document.documentElement.dataset.dala ?? null
+        });
+    }, 1000);
+})"""
+
+
+def check_page_bridge(result, version=None):
+    assert result["marker"] == version, result
+    if version is None:
+        assert result["legacyMarker"] is None, result
+        assert result["pong"] is None, result
+        assert result["added"] is None, result
+    else:
+        pong = result["pong"]
+        assert pong is not None and pong["version"] == version, result
+        assert pong["capabilities"] == CAPABILITIES, result
+
+
+def check_chromium_bridge(page, version=None):
+    if version is not None:
+        page.wait_for_function(
+            "version => document.documentElement.dataset.dalaExtension === version",
+            arg=version,
+        )
+    check_page_bridge(page.evaluate(PAGE_BRIDGE, version is None), version)
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -94,16 +139,46 @@ def chromium_test(url, scratch):
             args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}"],
         )
         try:
-            article = context.pages[0]
-            article.goto(url)
-            article.wait_for_function("document.documentElement.dataset.dala === '1'")
-            worker = context.service_workers[0]
+            worker = next(iter(context.service_workers), None)
+            if worker is None:
+                worker = context.wait_for_event("serviceworker")
+            manifest = worker.evaluate("chrome.runtime.getManifest()")
+            version = manifest["version"]
             worker.evaluate("chrome.storage.local.set({savedOptions:{server_url:'http://127.0.0.1:9'}})")
+            assert manifest["action"]["default_popup"] == "popup.html"
+            popup_url = worker.evaluate("chrome.runtime.getURL('popup.html')")
+            options_url = worker.evaluate("chrome.runtime.getURL('options.html')")
+
+            context.route(f"{PAGES_ORIGIN}/**", lambda route: route.fulfill(
+                body=PAGE, content_type="text/html; charset=utf-8"
+            ))
+            article = context.pages[0]
+            for path in ("/epub-tools/", "/dala/"):
+                article.goto(PAGES_ORIGIN + path)
+                check_chromium_bridge(article, version)
+            for disallowed in (PAGES_ORIGIN + "/epub-tools-other/", url):
+                article.goto(disallowed)
+                check_chromium_bridge(article)
+
+            options = context.new_page()
+            options.goto(options_url)
+            sites = options.locator("#dala-sites")
+
+            def save_sites(addresses):
+                sites.fill("\n".join(addresses))
+                options.locator("#save-dala-sites").click()
+                wait_for(lambda: worker.evaluate(
+                    "async () => (await chrome.storage.local.get('dalaSites')).dalaSites"
+                ) == addresses)
+
+            save_sites([url])
+            article.goto(url + "-other")
+            check_chromium_bridge(article)
+            article.goto(url)
+            check_chromium_bridge(article, version)
             article_id = worker.evaluate(
                 "async url => (await chrome.tabs.query({url}))[0].id", url
             )
-            popup_url = worker.evaluate("chrome.runtime.getURL('popup.html')")
-            assert worker.evaluate("chrome.runtime.getManifest().action.default_popup") == "popup.html"
             with context.expect_page() as new_tab:
                 assert article.evaluate(BOOKMARKLET)
             app = new_tab.value
@@ -117,7 +192,7 @@ def chromium_test(url, scratch):
 
             large_page = context.new_page()
             large_page.goto(url + "?large=1")
-            large_page.wait_for_function("document.documentElement.dataset.dala === '1'")
+            check_chromium_bridge(large_page, version)
             with context.expect_page() as new_tab:
                 assert large_page.evaluate(BOOKMARKLET)
             app = new_tab.value
@@ -127,6 +202,11 @@ def chromium_test(url, scratch):
             check_epub(download.value.path().read_bytes(), captured_text=CAPTURED_LARGE_TEXT)
             app.close()
             large_page.close()
+
+            save_sites([])
+            article.wait_for_function("!document.documentElement.hasAttribute('data-dala-extension')")
+            check_chromium_bridge(article)
+            options.close()
 
             def open_popup():
                 popup = context.new_page()
@@ -207,6 +287,7 @@ class Marionette:
 
 def firefox_test(url, scratch):
     extension = BUILD / "extension-firefox"
+    version = json.loads((extension / "manifest.json").read_text())["version"]
     profile = scratch / "firefox"
     profile.mkdir()
     downloads = scratch / "downloads"
@@ -254,17 +335,23 @@ def firefox_test(url, scratch):
                 client = Marionette(connection)
                 client.call("WebDriver:NewSession", capabilities={})
                 client.call("Addon:Install", path=str(extension), temporary=True)
+                client.call("WebDriver:Navigate", url=f"{PAGES_ORIGIN}/dala/")
+                wait_for(lambda: client.script(
+                    "return document.documentElement.dataset.dalaExtension"
+                ) == version)
+                check_page_bridge(client.script(
+                    f"const done=arguments[0]; ({PAGE_BRIDGE})(false).then(done);",
+                    asynchronous=True,
+                ), version)
                 client.call("WebDriver:Navigate", url=url)
-                wait_for(lambda: client.script("return document.documentElement.dataset.dala === '1'"))
-                before = client.call("WebDriver:GetWindowHandles")
-                assert client.script(f"const done=arguments[0]; ({BOOKMARKLET})().then(done);", asynchronous=True)
-                # Marionette's content commands reject privileged extension tabs.
-                # Confirm the queue tab opened, then trigger the configured
-                # download shortcut from the ordinary article tab.
-                windows = wait_for(lambda: (
-                    handles if len(handles := client.call("WebDriver:GetWindowHandles")) > len(before) else None
+                check_page_bridge(client.script(
+                    f"const done=arguments[0]; ({PAGE_BRIDGE})(true).then(done);",
+                    asynchronous=True,
                 ))
-                client.call("WebDriver:SwitchToWindow", handle=before[0])
+                # Marionette's content commands reject privileged extension tabs.
+                # The shortcut downloads the ordinary article even though it has
+                # no access to the web page bridge.
+                before = client.call("WebDriver:GetWindowHandles")
                 client.call("WebDriver:PerformActions", actions=[{
                     "type": "key",
                     "id": "keyboard",
@@ -278,7 +365,7 @@ def firefox_test(url, scratch):
                     ],
                 }])
                 try:
-                    wait_for(lambda: len(client.call("WebDriver:GetWindowHandles")) > len(windows))
+                    wait_for(lambda: len(client.call("WebDriver:GetWindowHandles")) > len(before))
                     epub = wait_for(lambda: next(iter(downloads.glob("*.epub")), None))
                 except AssertionError as error:
                     raise AssertionError((scratch / "firefox.log").read_text()) from error
@@ -302,6 +389,6 @@ if __name__ == "__main__":
                              for test in (chromium_test, firefox_test)]
                     for name, result in tests:
                         result.result()
-                        print(f"{name}: downloaded an EPUB containing the rendered page")
+                        print(f"{name}: verified the page bridge and downloaded an EPUB containing the rendered page")
             finally:
                 server.shutdown()

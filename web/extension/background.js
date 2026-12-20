@@ -1,3 +1,4 @@
+import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
 
 (() => {
@@ -6,7 +7,7 @@ import {extensionOptions} from '../extension-options.ts';
     const maxHtmlLength = 1_500_000;
 
     function localCapture(url, html) {
-        return {url, ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
+        return {url, via: "extension", ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
     }
 
     function isPage(url) {
@@ -54,7 +55,7 @@ import {extensionOptions} from '../extension-options.ts';
         } catch {
             // The extension may have no script access on a restricted page.
         }
-        return {url: tab.url};
+        return {url: tab.url, via: "extension"};
     }
 
     async function openApp(mode, captures, title = '') {
@@ -97,7 +98,7 @@ import {extensionOptions} from '../extension-options.ts';
                 remainingHtml -= page.html.length;
                 captures.push(page);
             } else {
-                captures.push({url});
+                captures.push({url, via: "extension"});
             }
         }
         if (!captures.length) throw new Error("Choose an HTTP or HTTPS page.");
@@ -111,6 +112,8 @@ import {extensionOptions} from '../extension-options.ts';
             if (sender.frameId !== 0 || sender.url !== url || !isPage(url)) {
                 throw new Error("Dala can only add the current web page.");
             }
+            const {dalaSites} = await browser.storage.local.get("dalaSites");
+            if (!approved(new URL(url), dalaSites)) throw new Error("This site is not on your list.");
             await openApp("add", localCapture(url, html));
             return;
         }

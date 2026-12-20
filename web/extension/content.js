@@ -1,7 +1,43 @@
+import {approved} from "./sites.js";
 import {prepareMedia} from "../media.ts";
 
 (() => {
-    document.documentElement.dataset.dala = "1";
+    const version = browser.runtime.getManifest().version;
+    let sites = [];
+    let marked = false;
+    function updateMarker() {
+        const allowed = approved(location, sites);
+        if (allowed !== marked) {
+            const data = document.documentElement.dataset;
+            if (allowed) {
+                data.dalaExtension = version;
+                data.dala = "1"; // Previously installed Dala bookmarklets.
+            } else {
+                delete data.dalaExtension;
+                delete data.dala;
+            }
+            marked = allowed;
+        }
+        return allowed;
+    }
+
+    // Check each message against the current path, including after SPA navigation.
+    updateMarker();
+    window.addEventListener("pageshow", updateMarker);
+    window.addEventListener("popstate", updateMarker);
+    window.navigation?.addEventListener("currententrychange", updateMarker);
+    let changed = false;
+    browser.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local" || !changes.dalaSites) return;
+        changed = true;
+        sites = changes.dalaSites.newValue ?? [];
+        updateMarker();
+    });
+    browser.storage.local.get("dalaSites").then(({dalaSites}) => {
+        if (!changed) sites = dalaSites ?? [];
+        updateMarker();
+    }).catch(() => {}); // Custom sites stay disabled if settings are unavailable.
+
     let adding = false;
     const maxHtmlLength = 1_500_000;
 
@@ -26,7 +62,7 @@ import {prepareMedia} from "../media.ts";
         }
         // Leave room for storage and message overhead. Longer pages can be
         // retrieved by the extension engine from their original URL.
-        return {url: location.href, ...(html.length <= maxHtmlLength && {html})};
+        return {url: location.href, via: "extension", ...(html.length <= maxHtmlLength && {html})};
     }
 
     browser.runtime.onMessage.addListener((message, sender, respond) => {
@@ -34,7 +70,13 @@ import {prepareMedia} from "../media.ts";
     });
 
     window.addEventListener("message", async event => {
-        if (event.source !== window || event.origin !== location.origin || event.data?.type !== "dala:add") return;
+        if (event.source !== window || event.origin !== location.origin) return;
+        const type = event.data?.type;
+        if ((type !== "dala:ping" && type !== "dala:add") || !updateMarker()) return;
+        if (type === "dala:ping") {
+            window.postMessage({type: "dala:pong", version, capabilities: ["capture", "cookies", "tabs"]}, location.origin);
+            return;
+        }
         if (adding) {
             window.postMessage({type: "dala:added", ok: false, id: event.data.id}, location.origin);
             return;
@@ -48,7 +90,7 @@ import {prepareMedia} from "../media.ts";
             console.warn("Dala could not add this page", error);
         } finally {
             adding = false;
-            window.postMessage({type: "dala:added", ok, id: event.data.id}, location.origin);
+            if (updateMarker()) window.postMessage({type: "dala:added", ok, id: event.data.id}, location.origin);
         }
     });
 })();

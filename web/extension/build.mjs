@@ -10,7 +10,7 @@ const site = new URL("build/site/", web);
 
 const sharedFiles = ["launch.html", "launch.js", "launch.css"];
 const commonLegacyFiles = [
-    "chrome-shim.js", "icon.png", "keyboard-shortcut.js", "options.html", "options.js",
+    "chrome-shim.js", "icon.png", "keyboard-shortcut.js", "options.js",
     "popup.css", "queue-ui.js", "shared-forum.js"
 ];
 
@@ -20,6 +20,20 @@ function replaceRequired(source, original, replacement) {
     if (!source.includes(original)) throw new Error(`Legacy extension entry point changed: ${original}`);
     return source.replace(original, replacement);
 }
+
+const optionsHtml = replaceRequired(
+    await readFile(new URL("options.html", chrome), "utf8"),
+    "<body>",
+    `<body>
+    <section class="row">
+      <h2><label for="dala-sites">Sites that may use this extension</label></h2>
+      <p>Dala and epub-tools on anaxonda.github.io can check for this extension and ask it to save the current page.</p>
+      <p id="dala-sites-help">Add other sites you trust, one address per line. Include a path to limit access to that folder. Remove a line to stop sharing.</p>
+      <textarea id="dala-sites" aria-describedby="dala-sites-help" rows="4" cols="44" spellcheck="false"
+        placeholder="https://example.org/reading/" disabled></textarea>
+      <div><button type="button" id="save-dala-sites" disabled>Save sites</button> <span role="status" id="dala-sites-status"></span></div>
+    </section>`
+).replace("</body>", '<script src="sites-options.js"></script></body>');
 
 const popupHtml = replaceRequired(
     await readFile(new URL("popup.html", chrome), "utf8"),
@@ -63,6 +77,12 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
         build({
             entryPoints: [fileURLToPath(new URL("popup-browser.js", shared))],
             outfile: fileURLToPath(new URL("popup-browser.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
+        writeFile(new URL("options.html", output), optionsHtml),
+        build({
+            entryPoints: [fileURLToPath(new URL("sites-options.js", shared))],
+            outfile: fileURLToPath(new URL("sites-options.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
         writeFile(new URL("popup.html", output), popupHtml),

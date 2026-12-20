@@ -13,6 +13,7 @@ await writeFile(dir+'/reader.js', READER_SCRIPT)
 const lib = dir + '/lib'
 await mkdir(lib,{recursive:true})
 await copyFile(dir+'/capture.js',lib+'/capture.js')
+await copyFile('bookmarklet-test.html',lib+'/bookmarklet-test.html')
 async function factory(entry:string, name:string) {
   const result = await build({entryPoints:[entry], bundle:true, format:'iife', globalName:name,
     target:'es2022', write:false, minify:true})
@@ -24,7 +25,7 @@ const footer = `
 export const version = ${JSON.stringify(version)};
 export function describe() {
   return {version, functions:{
-    bookmarklet:["siteUrl"], receive:["onPage","onError"], extensionPresent:[],
+    bookmarklet:["siteUrl"], receive:["onPage","onError"], extensionPresent:[], extensionInfo:["timeoutMs"],
     capture:["url","fetcher","signal","onProgress"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],

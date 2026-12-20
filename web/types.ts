@@ -1,4 +1,5 @@
 export interface Capture {
+  via?: "bookmarklet" | "extension" | "paste"
   title?: string
   comments?: number
   url: string

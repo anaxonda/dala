@@ -1,3 +1,7 @@
+## 2026-12-20 · Setup detection and shared reader
+
+Space recovered to 12 GB free on /home. Work resumed after the disk pause. I own the address list, handshake, capture provenance and Pages test page. The team is checking the unpacked extensions in both browsers and replacing the copied reader with the pinned published bitextual bundle. All tests are terminal-only and headless. The merge remains on hold.
+
 ## 2026-12-20 · Updated epub-tools pin
 
 Vendor **57f5efbbcf85d3d225864cc12df080c9888c9d1f**. [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50690468025) · [API and shell build example](bundle-api.md#printing-under-a-strict-content-policy)

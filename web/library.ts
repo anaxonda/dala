@@ -1,4 +1,5 @@
 // The public module creates this engine lazily, with a private DOM in workers.
+import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import { withSummary } from "./capture-summary.ts"
 import { discoverFeedLinks, extractWithContent, type ContentOptions } from "./content.ts"
 import { makeBook } from "./epub.ts"
@@ -82,6 +83,7 @@ function network(job: Job): Fetcher {
 export async function capture(value: string, job: Job = {}): Promise<Capture> {
   return run(job, async () => {
     const url = source(value)
+    if (isSetupPage(url)) throw failure("cors", setupAdvice)
     const get = network(job)
     job.onProgress?.(0, 1, "Reading the page")
     try {
@@ -92,7 +94,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       const body = await response.text()
       if (!body.trim()) throw Error()
       job.onProgress?.(1, 1, "Page added")
-      return withSummary(api ? {url:url.href, responses:{[api]:body}} : {url:url.href, html:body})
+      return withSummary({url:url.href, via:"paste", ...(api ? {responses:{[api]:body}} : {html:body})})
     } catch (error) {
       check(job)
       if (error instanceof Error && "code" in error && error.code === "rate-limit") throw error
@@ -137,6 +139,7 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
       check(options)
       let article: Article
       try {
+        if (isSetupPage(source(page.url)) && (!page.html || page.via === "paste")) throw failure("cors", setupAdvice)
         article = await extractWithContent(page, content, get)
       } catch (error) {
         check(options)

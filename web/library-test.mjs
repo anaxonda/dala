@@ -28,6 +28,7 @@ async function exercise({url,html,image,path}){
   const progress=[]
   const options={onProgress:(n,total)=>progress.push([n,total]), fetcher:async()=>new Response(html)}
   const capture=await dala.capture(url,options)
+  if(capture.via!=='paste') throw Error('Missing paste source')
   capture.images={'https://example.org/media/marker.png':'data:image/png;base64,'+image}
   const book=await dala.makeEpub([capture],{...options,title:'Stream & river'})
   if(!(book.epub instanceof Uint8Array)) throw Error('Expected Uint8Array')

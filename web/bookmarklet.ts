@@ -90,6 +90,7 @@ export function receiveCapture(
       const missing=page.missing ?? e.data.missing // Existing bookmarks send this outside the page.
       await add({
         url:page.url,html:page.html,images:page.images,responses:page.responses,
+        via:page.via==='extension'?'extension':'bookmarklet',
         missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0
       })
       source.postMessage({received:e.data.id},e.origin)

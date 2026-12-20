@@ -26,5 +26,37 @@ export function receive(
 
 /** Detect the extension's marker on the current page. */
 export function extensionPresent():boolean {
-  return typeof document!=='undefined' && document.documentElement?.dataset.dala==='1'
+  if (typeof document === 'undefined') return false
+  const data = document.documentElement?.dataset
+  return !!data?.dalaExtension || data?.dala === '1'
+}
+
+interface ExtensionInfo {
+  version: string
+  capabilities: string[]
+}
+
+/** The page and the extension can start in either order. This is a setup hint only. */
+export function extensionInfo(timeoutMs = 500): Promise<ExtensionInfo | null> {
+  if (typeof window === 'undefined' || !/^https?:$/.test(location.protocol)) return Promise.resolve(null)
+  return new Promise(resolve => {
+    function finish(info: ExtensionInfo | null) {
+      clearTimeout(timeout)
+      clearInterval(retry)
+      window.removeEventListener('message', incoming)
+      resolve(info)
+    }
+    function incoming(event: MessageEvent) {
+      if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'dala:pong') return
+      const {version, capabilities} = event.data
+      if (typeof version !== 'string' || !version || !Array.isArray(capabilities) ||
+          !capabilities.every(item => typeof item === 'string')) return
+      finish({version, capabilities})
+    }
+    const ping = () => window.postMessage({type:'dala:ping'}, location.origin)
+    const timeout = setTimeout(() => finish(null), timeoutMs)
+    const retry = setInterval(ping, 100)
+    window.addEventListener('message', incoming)
+    ping()
+  })
 }

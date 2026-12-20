@@ -6,15 +6,20 @@ import { chromium } from 'playwright'
 const directory = new URL('./build/site/lib/', import.meta.url)
 const bundle = await import(new URL('dala.js', directory).href)
 assert.equal(bundle.extensionPresent(), false)
+assert.equal(await bundle.extensionInfo(), null)
+const testUrl='https://anaxonda.github.io/dala/lib/bookmarklet-test.html'
+const testHtml=await readFile(new URL('bookmarklet-test.html',directory),'utf8')
 const assets = {
   '/assets/nested/lib/dala.js': await readFile(new URL('dala.js', directory)),
   '/assets/nested/lib/capture.js': await readFile(new URL('capture.js', directory)),
 }
 const shellPath = '/custom/reading/queue'
 const shell = `<!doctype html><title>Reading shell</title><script type="module">
-  import { bookmarklet, receive, extensionPresent } from '/assets/nested/lib/dala.js';
+  import { bookmarklet, receive, extensionPresent, extensionInfo, capture } from '/assets/nested/lib/dala.js';
   window.captureBookmark = bookmarklet(location.href);
   window.detectExtension = extensionPresent;
+  window.extensionInfo = extensionInfo;
+  window.captureLink = capture;
   window.stopReceiving = receive(page => { window.received = page }, error => { window.receiveError = error.message });
 </script>`
 const article = '<!doctype html><html data-dala="1"><title>Publisher</title><meta name="comment_count" content="4"><article>Example cross-origin capture.</article></html>'
@@ -48,6 +53,7 @@ try {
   const context = await browser.newContext()
   context.setDefaultTimeout(10000)
   await context.route('**/*', route => {
+    if(route.request().url()===testUrl) return route.fulfill({contentType:'text/html',body:testHtml})
     const origin = new URL(route.request().url()).origin
     return [shellOrigin, publisherOrigin].includes(origin) ? route.continue() : route.abort()
   })
@@ -59,10 +65,29 @@ try {
     document.documentElement.dataset.dala = '1'
     return window.detectExtension()
   }), true)
+  assert.equal(await shellPage.evaluate(()=>window.extensionInfo(25)),null)
+  const info=await shellPage.evaluate(async()=>{
+    delete document.documentElement.dataset.dala
+    document.documentElement.dataset.dalaExtension='1.2.3'
+    if (!window.detectExtension()) throw Error('Missing marker')
+    addEventListener('message',function ping(e){
+      if (e.data?.type !== 'dala:ping') return
+      removeEventListener('message',ping)
+      postMessage({type:'dala:pong',version:'bad',capabilities:[1]},location.origin)
+      postMessage({type:'dala:pong',version:'1.2.3',capabilities:['capture','cookies','tabs']},location.origin)
+    })
+    return window.extensionInfo()
+  })
+  assert.deepEqual(info,{version:'1.2.3',capabilities:['capture','cookies','tabs']})
+  assert.equal(await shellPage.evaluate(async url=>{
+    try{await window.captureLink(url+'?test#demo',{fetcher:async()=>new Response('<title>Read</title>')})}
+    catch(e){return e.code}
+  },testUrl),'cors')
   const code = await shellPage.evaluate(() => window.captureBookmark)
-  for (const path of ['/article', '/csp']) {
+  for (const path of ['/article', '/csp',testUrl]) {
     const publisherPage = await context.newPage()
-    await publisherPage.goto(publisherOrigin + path)
+    const url=path===testUrl?testUrl:publisherOrigin + path
+    await publisherPage.goto(url)
     await publisherPage.evaluate(() => {
       addEventListener('message', event => {
         if (event.data?.type === 'dala:add') window.extensionWasCalled = true
@@ -83,7 +108,15 @@ try {
     await receiver.waitForFunction(() => window.received || window.receiveError)
     assert.equal(await receiver.evaluate(() => window.receiveError), undefined)
     const capture = await receiver.evaluate(() => window.received)
-    assert.equal(capture.url, publisherOrigin + path)
+    assert.equal(capture.url, url)
+    assert.equal(capture.via, 'bookmarklet')
+    if(path===testUrl){
+      assert.equal(capture.title,'Bookmarklet test page')
+      assert.match(capture.html,/Use your bookmarklet/)
+      await receiver.close()
+      await publisherPage.close()
+      continue
+    }
     assert.equal(capture.title, 'Publisher')
     assert.equal(capture.comments, 4)
     assert.match(capture.html, /Example cross-origin capture/)

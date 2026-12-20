@@ -18,7 +18,18 @@ const printDocument = await dala.printHtml(epub, 'a4', { signal })
 - `version` is the build checkout’s full commit ID. `describe()` returns the version, function names, arguments and supported page sizes, comment modes and image choices. Importing the module does no DOM work.
 - Set the install link’s href to `bookmarklet(siteUrl)` with an absolute HTTP(S) shell address. Keep the supplied path, query and fragment. The receiving page must retain the added `__dala_receive` query parameter until it registers the listener.
 - Call `const stop = receive(onPage, onError?)` on shell startup. The callback receives one Capture and can return a promise. Save the capture before resolving. The listener acknowledges receipt and reports errors to the optional callback. Call `stop()` on teardown. A normal visit has no pending hand-off. The shell owns storage and the success UI.
-- `extensionPresent()` reports the extension’s page marker. An explicit shell bookmark still sends to that shell. Dala’s own install page keeps its extension shortcut. When publisher CSP blocks capture.js the bookmark tries an inline copy. A blocked bookmark, popup or isolated opener can prevent transfer.
+- `extensionPresent()` synchronously checks the version marker or a legacy Dala marker. `await extensionInfo(timeoutMs = 500)` returns `{version, capabilities: ["capture", "cookies", "tabs"]}` or `null` after the timeout or in a worker. This is a setup hint. A page can imitate it. It does not grant access to cookies or tabs.
+- A shell bookmark sends to that shell. Dala’s own install page keeps its extension shortcut on approved sites. When publisher CSP blocks capture.js the bookmark tries an inline copy. A blocked bookmark, popup or isolated opener can prevent transfer.
+
+## Setup check
+
+The unpacked extension sets `document.documentElement.dataset.dalaExtension` to its manifest version on https://anaxonda.github.io/epub-tools/ and https://anaxonda.github.io/dala/ including subpaths. Its settings include **Sites that may use this extension**. Add one HTTP(S) address per line. The scheme, host and port must match. A path limits access to that path and its descendants. An origin alone enables the whole site. Saving the list updates open pages. Elsewhere the extension neither marks the page nor answers page messages. Users can still invoke the toolbar and shortcuts on ordinary articles.
+
+On approved pages the extension replies to same-window, same-origin `{type:"dala:ping"}` messages with `{type:"dala:pong", version, capabilities}`. Use the helper above to handle startup timing and cleanup.
+
+Open [Bookmarklet test page](https://anaxonda.github.io/dala/lib/bookmarklet-test.html) and ask the user to tap the shell bookmark there. Register `receive()` on the shell as usual. Record success only for a capture whose `url` matches the test page and whose `via` is `"bookmarklet"`. The setup page is public. Dala rejects pasting its URL with `code: "cors"` and instructions to open the page. The extension’s own toolbar adds to its own queue.
+
+New captures include `via` with the value `"paste"` from `capture()`, `"bookmarklet"` from the normal bookmark or its CSP fallback, or `"extension"` from extension capture. Older captures without this field are still accepted.
 
 ## Page or dedicated module worker
 

@@ -1,3 +1,4 @@
+import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import type { ExtensionJob } from './extension-options.ts'
 import JSZip from 'jszip'
 import { extract } from './extract.ts'
@@ -183,7 +184,8 @@ function readLinks(field:HTMLInputElement) {
 
 async function prepareLink(href:string):Promise<Queued> {
   const url=new URL(href)
-  const page:Queued={url:href}
+  if(isSetupPage(url)) throw Error(setupAdvice)
+  const page:Queued={url:href,via:'paste'}
   if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
     try { page.article=await extract(page,network) }
     catch { /* Keep a checklist entry so the user can add the rendered page. */ }
@@ -533,6 +535,7 @@ async function start(){
   }
   for(const p of pages) {
     if(!p.html && !params.has('download')) Object.assign(p,await prepareLink(p.url))
+    p.via='extension'
     await add(p)
   }
   await storage.remove(key)
