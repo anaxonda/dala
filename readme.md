@@ -29,6 +29,10 @@ Choose **Download page** to use the configured Python server when reachable or t
 
 Open [Dala on GitHub Pages](https://anaxonda.github.io/dala/) or serve **web/build/site/** over HTTPS. Each installation generates its own **Add to Dala** bookmark. On a computer drag it to your bookmarks bar. On a phone use the instructions on the page. Run the bookmark on an article. It hands the page to the extension when installed. Otherwise, it opens a Dala tab and saves the page and accessible images locally. Some sites block bookmarklets, pop-ups, or cross-origin images. A browser extension can usually capture more.
 
+On touch devices the bookmarklet collects images, accessible thread pages and Reddit data before switching tabs. If the browser blocks the new tab, tap **Open Dala to add this page**. The receiver shows the queue count and normally closes after a second. With storage disabled, leave the receiver open. If you installed an older bookmarklet, replace it once to get these capture changes.
+
+Dala checks lazy and responsive sources, preserves figure captions and can capture visible CSS background images, inline diagrams and gallery slides already in the page. Scroll through dynamic galleries first so the browser loads their content. The queue shows missing images after bookmarklet capture or extension conversion. Each EPUB chapter gives its own count and keeps available alternative text. Images that never appear in the captured page cannot be counted.
+
 Without the extension, pasted links become a checklist. Open each link and use the bookmarklet. Dala can fetch Hacker News items and Wikipedia articles directly when their APIs permit it. Choose **Download EPUB** to bundle the queue. **My books** lets you read an EPUB, download all books as a ZIP or open the ZIP on another device. Queues and libraries are local to each browser and origin. Disable storage in Settings to keep new items in memory. Keep that tab open.
 
 Translation sends article text to the chosen provider. Google uses the free gtx endpoint. For OpenRouter or OpenAI enter your own model and key. A local OpenAI-compatible service needs to allow requests from the page. Keys stay in the current tab. Provider availability and browser cross-origin rules can affect translation.
@@ -46,7 +50,7 @@ cd ..
 uv run python web/extension/test_e2e.py
 ```
 
-The site tests use Chromium, Playwright Firefox and WebKit at 390 and 1280 pixels. They serve fixtures on loopback ports 8797 and 8798. On Linux the default Chromium executable is /usr/bin/chromium. The extension tests also need desktop Firefox. Run `npm run build` inside web to rebuild the static files alone. The [extraction comparison](docs/comparison.md) and [EPUB parity report](docs/parity.md) describe measured differences.
+The site tests use Chromium, Playwright Firefox and WebKit at 390 and 1280 pixels. They serve fixtures on loopback ports 8797 and 8798. On Linux the default Chromium executable is /usr/bin/chromium. The extension tests also need desktop Firefox. Run `npm run build` inside web to rebuild the static files alone. See the [extraction comparison](docs/comparison.md), [real-page EPUB comparison](docs/parity.md), [image tests](docs/images.md) and [live translation checks](docs/translation-check.md).
 
 ## Screenshots
 

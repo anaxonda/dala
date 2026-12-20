@@ -1,3 +1,18 @@
+## 2026-12-20 · Bookmarklet brief audit
+
+| Requirement | Verification and remaining limits |
+| --- | --- |
+| Install per device | Added desktop drag, Safari on iPhone and iPad, Android Chrome, and a manual copy fallback. Tests check the draggable link, instructions and selected code. Native bookmark installation and sync remain untested. |
+| Reused dala tab | Verified queue counts and automatic close after about one second with storage on. With storage off the queue stays open. If WebKit separates named windows across origins, the receiver relays to the open Dala tab and closes. |
+| Marker and handoff | Unpacked Chromium and Firefox both saved rendered text without the server. The generated bookmarklet also handed real articles to Chromium. The sender reports missing acknowledgements. |
+| Collect before switching | The simulated touch path fetches same-origin continuation pages and available images before opening Dala. Reddit JSON and HN pagination have capture logic. An extra tap may be necessary after the browser expires the opening gesture. No physical iPhone testing. |
+| Omissions | Queue counts reflect retained article images. The chapter and download status report failed placements. Content never exposed in the DOM, hidden slides loaded only after interaction and unsupported publisher scripts remain outside this count. |
+| Small fixed bookmarklet | Partial. Existing bookmarks still hand off pages. The latest bookmarklet is about 8.6 KB because capture runs in the source page. Replace older bookmarks to gain the new image and touch behavior. Real mobile bookmark size limits remain unverified. |
+
+## 2026-12-20 · Real-page parity and hard images
+
+Paired EPUB downloads across 20 live captures reached 96.3% mean and 98.2% median four-word coverage. An additional recorded Reddit thread scored 100%. The extension recovered both Ars columns and nine Discourse posts. In the five-article media suite, both paths preserved 25 Guardian photos and captions, the inline chart, nine carousel photos, four lazy photos and the CSS background. One controlled missing photo produced a queue and chapter notice in both paths. Details in docs/parity.md and docs/images.md. A cooldown retry of Google gtx again returned 429.
+
 ## 2026-12-20 · Live translation and baseline
 
 OpenRouter openai/gpt-6-luna translated the full Drainage basin article into Spanish. Total metered cost including pilot was $0.0003589. Google gtx rate-limited the Karst translation with HTTP 429 and displayed a traffic challenge. No substitution or challenge bypass. Details in docs/translation-check.md. Baseline Chromium testing found 44.4% four-word coverage on a split-column article and 21.3% on a Discourse thread. Fixes and reruns underway. Live Reddit returned an access page, so include a public recorded API response separately from 20 live articles.
