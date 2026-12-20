@@ -1,4 +1,6 @@
 export interface Capture {
+  title?: string
+  comments?: number
   url: string
   html?: string
   missing?: number // unavailable images at capture or last conversion

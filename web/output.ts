@@ -11,32 +11,9 @@ const pageStyles: Record<PdfPageSize, { size: string; margin: string; imageHeigh
   ereader: { size: "90mm 120mm", margin: "5mm", imageHeight: "104mm" },
 }
 
-/** Build a print document from a book produced by makeBook. */
-export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "letter"): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes)
-  const opf = await zip.file("book.opf")?.async("string")
-  if (!opf) throw new Error("This book is unavailable for printing.")
-  const parser = new DOMParser()
-  const pkg = parser.parseFromString(opf, "application/xml")
-  const items = Array.from(pkg.querySelectorAll("manifest > item"))
-  const manifest = new Map(items.filter(item => !item.getAttribute("properties")?.split(/\s+/).includes("nav"))
-    .map(item => [item.id, item.getAttribute("href") ?? ""]))
-  const imageTypes = new Map(items.filter(item =>
-    /^image\/(?:jpeg|png|gif|webp|svg\+xml)$/.test(item.getAttribute("media-type") ?? ""))
-    .map(item => [item.getAttribute("href")!, item.getAttribute("media-type")!]))
-  const paths = Array.from(pkg.querySelectorAll("spine > itemref"), ref => manifest.get(ref.getAttribute("idref") ?? ""))
-    .filter((path): path is string => Boolean(path))
-  if (!paths.length) throw new Error("This book has no printable chapters.")
-  const sections = new Map(paths.map((path, index) => [path, `chapter-${index + 1}`]))
-  const doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html")
-  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent || "Dala"
-  const csp = doc.createElement("meta")
-  csp.setAttribute("http-equiv", "Content-Security-Policy")
-  csp.setAttribute("content", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
-  doc.head.prepend(csp)
-  const style = doc.createElement("style")
+export function printCss(size: PdfPageSize = "letter"): string {
   const paper = pageStyles[size] ?? pageStyles.letter
-  style.textContent = `
+  return `
     @page { size:${paper.size}; margin:${paper.margin}; }
     body { font: ${size === "ereader" ? "10pt/1.32" : "11pt/1.5"} Georgia, serif; color: #111; }
     h1,h2,h3 { break-after: avoid; overflow-wrap: anywhere; }
@@ -56,7 +33,43 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     .dala-translation-pair td { width: 50%; vertical-align: top; }
     .dala-translation { font-style: italic; }
   `
-  doc.head.append(style)
+}
+
+/** Build a print document from a book produced by makeBook. */
+export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "letter", stylesheetUrl?: string): Promise<string> {
+  const zip = await JSZip.loadAsync(bytes)
+  const opf = await zip.file("book.opf")?.async("string")
+  if (!opf) throw new Error("This book is unavailable for printing.")
+  const parser = new DOMParser()
+  const pkg = parser.parseFromString(opf, "application/xml")
+  const items = Array.from(pkg.querySelectorAll("manifest > item"))
+  const manifest = new Map(items.filter(item => !item.getAttribute("properties")?.split(/\s+/).includes("nav"))
+    .map(item => [item.id, item.getAttribute("href") ?? ""]))
+  const imageTypes = new Map(items.filter(item =>
+    /^image\/(?:jpeg|png|gif|webp|svg\+xml)$/.test(item.getAttribute("media-type") ?? ""))
+    .map(item => [item.getAttribute("href")!, item.getAttribute("media-type")!]))
+  const paths = Array.from(pkg.querySelectorAll("spine > itemref"), ref => manifest.get(ref.getAttribute("idref") ?? ""))
+    .filter((path): path is string => Boolean(path))
+  if (!paths.length) throw new Error("This book has no printable chapters.")
+  const sections = new Map(paths.map((path, index) => [path, `chapter-${index + 1}`]))
+  const doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html")
+  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent || "Dala"
+  const csp = doc.createElement("meta")
+  csp.setAttribute("http-equiv", "Content-Security-Policy")
+  // Firefox resolves 'self' against about:srcdoc in the frame’s own policy.
+  const styles = stylesheetUrl ? new URL(stylesheetUrl).origin : "'unsafe-inline'"
+  csp.setAttribute("content", `default-src 'none'; style-src ${styles}; img-src data:; base-uri 'none'; form-action 'none'`)
+  doc.head.prepend(csp)
+  if (stylesheetUrl) {
+    const link = doc.createElement("link")
+    link.setAttribute("rel", "stylesheet")
+    link.setAttribute("href", stylesheetUrl)
+    doc.head.append(link)
+  } else {
+    const style = doc.createElement("style")
+    style.textContent = printCss(size)
+    doc.head.append(style)
+  }
   const imageCache = new Map<string, string>()
   for (const [path, id] of sections) {
     const text = await zip.file(path)?.async("string")
@@ -103,7 +116,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     doc.body.append(section)
   }
   const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
-  return `<!doctype html><html><head>${doc.head.innerHTML}<title>${escapeHtml(title)}</title></head>${body}</html>`
+  return `<!doctype html><html><head><meta charset="utf-8">${doc.head.innerHTML}<title>${escapeHtml(title)}</title></head>${body}</html>`
 }
 
 function encodeBase64(bytes: Uint8Array): string {

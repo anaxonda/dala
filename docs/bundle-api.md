@@ -24,8 +24,8 @@ const printDocument = await dala.printHtml(epub, 'a4', { signal })
 
 All three calls return promises. Job options include `signal` for cooperative cancellation and `onProgress(done, total, message)`. The page and book calls accept `fetcher(url, init) => Promise<Response>` for article, feed and media requests. Forward the signal. The default fetch omits credentials and referrer. Provider calls are separate.
 
-- `capture(url, job?)` returns a structured-cloneable Capture. Pass it through intact. A basic recorded capture is `{url, html}`. Some sources carry additional responses or images. HN item URLs use the public discussion API. A blocked, failed or empty read raises `cors` with advice to open the page and use the bookmark or extension.
-- `makeEpub(captures, options?)` returns `{epub: Uint8Array, omitted: Array<{url, what, why}>}`. Show omissions even when a book succeeds. They describe skipped pages, unavailable linked articles and missing image counts. Workers use a private parser and raster canvas where available. SVG rasterization needs the window path.
+- `capture(url, job?)` returns a structured-cloneable Capture. Pass it through intact. Both `capture()` and the `receive()` callback supply `title: string` (the URL if no title is available) and optional `comments: number`. A missing count means unknown. A known empty discussion has zero. HN counts include nested replies. Other counts come from explicit page metadata or recognized rendered comment rows and may be partial. No extra requests are made. Older captures without these fields remain valid. A basic recorded capture is `{url, html}`. Some sources carry additional responses or images. HN item URLs use the public discussion API. A blocked, failed or empty read raises `cors` with advice to open the page and use the bookmark or extension.
+- `makeEpub(captures, options?)` returns `{epub: Uint8Array, omitted: Array<{url, what, label, why}>}`. Show omissions even when a book succeeds. Use `what` for code and `label` for display alongside `why`. The labels for `page`, `article` and `images` are “A page”, “The linked article” and “Pictures”. Workers use a private parser and raster canvas where available. SVG rasterization needs the window path.
 - `printHtml(epub, pageSize?, job?)` accepts Dala EPUB bytes and returns a complete HTML string for the shell to print. Supported sizes are `letter` (default), `a4` and `ereader`. The shell opens the print dialog.
 
 Book options include `title`, `comments` (all, none or only), `hnLookup`, `archive`, `thumbnails`, `images` (full, balanced by default, compact or none), `grayscale`, `dates: {start, end, newestFirst}` for feed discovery with YYYY-MM-DD bounds and `forum: true` or `{pages, maxPages}` with a page list string.
@@ -34,6 +34,30 @@ For optional AI work pass `summary: {provider, model, key}` or use `summary: tru
 
 Handle Error objects by `code` and show `message`. Codes include `cors`, `url`, `handoff`, `empty`, `content`, `rate-limit`, `key`, `credit` and `cancelled`. Individual optional resource failures can instead appear in omissions.
 
+## Printing under a strict content policy
+
+The default print document still includes its CSS. For a shell that requires `style-src 'self'`, generate one same-origin CSS file per paper size at build time. The synchronous `printCss(pageSize?)` export works in Node and defaults to Letter.
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { describe, printCss } from './vendor/dala/dala.js'
+
+for (const size of describe().pageSizes) {
+  await writeFile(`dist/print-${size}.css`, printCss(size))
+}
+```
+
+At runtime resolve the URL against the shell’s deployment directory. Supply the absolute HTTP(S) URL to the worker or page.
+
+```js
+const size = 'a4'
+const stylesheetUrl = new URL(`./print-${size}.css`, document.baseURI).href
+const html = await dala.printHtml(epub, size, { stylesheetUrl, signal })
+frame.srcdoc = html
+```
+
+With `stylesheetUrl`, the returned HTML links that file and contains no inline styles. Its policy names the stylesheet’s origin explicitly for Firefox srcdoc compatibility and allows embedded data images. Allow the frame and those resources in the shell’s own policy. Wait for the frame’s load event before printing. The same HTML works in a blob frame.
+
 ## Verify
 
-From a clean Git checkout run `cd web && npm ci && npm run check && npm run test:lib`. Set CHROMIUM if the headless executable is outside /usr/bin/chromium. The tests import build/site/lib/dala.js in a page and worker, make and inspect a recorded book, print it, check media processing and exercise a second origin with and without script restrictions. Pages publishes build/site on browser-engine pushes touching web. Release tagging remains on hold.
+From a clean Git checkout run `cd web && npm ci && npm run check && npm run test:lib`. Run `node library-test.mjs firefox` for the same module and print checks with Playwright Firefox. Set CHROMIUM if the headless executable is outside /usr/bin/chromium. The tests import build/site/lib/dala.js in a page and worker, make and inspect a recorded book, print it, check media processing and exercise a second origin with and without script restrictions. Pages publishes build/site on browser-engine pushes touching web. Release tagging remains on hold.

@@ -1,3 +1,4 @@
+import { withSummary } from "./capture-summary.ts"
 import { bookmarklet as buildBookmarklet, receiveCapture } from './bookmarklet.ts'
 import type { Capture } from './types.ts'
 
@@ -20,7 +21,7 @@ export function receive(
   if(typeof window==='undefined') return ()=>{}
   const id=new URLSearchParams(window.location.search).getAll('__dala_receive').at(-1)
   if(!id) return ()=>{}
-  return receiveCapture(id,onPage,message=>onError?.(Object.assign(new Error(message), {code:'handoff'})))
+  return receiveCapture(id,page=>onPage(withSummary(page)),message=>onError?.(Object.assign(new Error(message), {code:'handoff'})))
 }
 
 /** Detect the extension's marker on the current page. */

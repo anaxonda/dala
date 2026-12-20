@@ -1,9 +1,12 @@
 // The public module creates this engine lazily, with a private DOM in workers.
+import { withSummary } from "./capture-summary.ts"
 import { discoverFeedLinks, extractWithContent, type ContentOptions } from "./content.ts"
 import { makeBook } from "./epub.ts"
 import { renderPrintHtml, type PdfPageSize } from "./output.ts"
 import { summarize, translate, type TranslationOptions } from "./translate.ts"
 import type { Article, Capture, Fetcher } from "./types.ts"
+
+export { printCss } from "./output.ts"
 
 interface Job {
   onProgress?: (done: number, total: number, message: string) => void
@@ -89,7 +92,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       const body = await response.text()
       if (!body.trim()) throw Error()
       job.onProgress?.(1, 1, "Page added")
-      return api ? {url:url.href, responses:{[api]:body}} : {url:url.href, html:body}
+      return withSummary(api ? {url:url.href, responses:{[api]:body}} : {url:url.href, html:body})
     } catch (error) {
       check(job)
       if (error instanceof Error && "code" in error && error.code === "rate-limit") throw error
@@ -122,7 +125,8 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
           return html ? new Response(html) : get(url)
         })).map(url => saved.get(url) ?? {url})
       : captures
-    const omitted: {url:string, what:string, why:string}[] = []
+    const labels = {article:"The linked article", page:"A page", images:"Pictures"}
+    const omitted: {url:string, what:keyof typeof labels, why:string}[] = []
     const chapters: {page:Capture, article:Article}[] = []
     const total = pages.length + 1
     const translation = options.translation && service(options.translation, options.translation.targetLanguage)
@@ -160,14 +164,15 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
     })
     check(options)
     options.onProgress?.(total, total, "Book ready")
-    return {epub:new Uint8Array(result.bytes), omitted}
+    return {epub:new Uint8Array(result.bytes), omitted:omitted.map(item => ({...item, label:labels[item.what]}))}
   })
 }
 
-export async function printHtml(epub: Uint8Array, size: PdfPageSize = "letter", job: Job = {}) {
+export async function printHtml(epub: Uint8Array, size: PdfPageSize = "letter", job: Job & {stylesheetUrl?: string} = {}) {
   return run(job, async () => {
     job.onProgress?.(0, 1, "Preparing print pages")
-    const html = await renderPrintHtml(new Uint8Array(epub).buffer, size)
+    const html = await renderPrintHtml(new Uint8Array(epub).buffer, size,
+      job.stylesheetUrl === undefined ? undefined : source(job.stylesheetUrl).href)
     job.onProgress?.(1, 1, "Ready to print")
     return html
   })

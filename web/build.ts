@@ -28,7 +28,7 @@ export function describe() {
     capture:["url","fetcher","signal","onProgress"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],
-    printHtml:["epub","pageSize","onProgress","signal"]
+    printCss:["pageSize"], printHtml:["epub","pageSize","stylesheetUrl","onProgress","signal"]
   }, comments:["all","none","only"], images:["full","balanced","compact","none"],
   pageSizes:["letter","a4","ereader"]};
 }
@@ -45,6 +45,7 @@ let instance;
 function engine() { return instance ??= init(globalThis.document ? globalThis : workerDom()); }
 export const capture = (...args)=>engine().capture(...args);
 export const makeEpub = (...args)=>engine().makeEpub(...args);
+export const printCss = (...args)=>engine().printCss(...args);
 export const printHtml = (...args)=>engine().printHtml(...args);
 `
 await build({entryPoints:['bridge.ts'], bundle:true, format:'esm', outfile:lib+'/dala.js',

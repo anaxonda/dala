@@ -17,7 +17,7 @@ const shell = `<!doctype html><title>Reading shell</title><script type="module">
   window.detectExtension = extensionPresent;
   window.stopReceiving = receive(page => { window.received = page }, error => { window.receiveError = error.message });
 </script>`
-const article = '<!doctype html><html data-dala="1"><title>Publisher</title><article>Example cross-origin capture.</article></html>'
+const article = '<!doctype html><html data-dala="1"><title>Publisher</title><meta name="comment_count" content="4"><article>Example cross-origin capture.</article></html>'
 
 function serve(handler) {
   const server = createServer(handler)
@@ -84,6 +84,8 @@ try {
     assert.equal(await receiver.evaluate(() => window.receiveError), undefined)
     const capture = await receiver.evaluate(() => window.received)
     assert.equal(capture.url, publisherOrigin + path)
+    assert.equal(capture.title, 'Publisher')
+    assert.equal(capture.comments, 4)
     assert.match(capture.html, /Example cross-origin capture/)
     assert.equal(capture.responses === undefined, path === '/csp')
     assert.equal(await publisherPage.evaluate(() => window.extensionWasCalled), undefined)
