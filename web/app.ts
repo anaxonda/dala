@@ -5,16 +5,29 @@ import { makeBook } from './epub.ts'
 import { createReaderHtml, READER_SCRIPT } from './vendor/reader.ts'
 import { records, updateQueue, type Book } from './store.ts'
 import { bookmarklet, receive } from './bookmarklet.ts'
-import { translate } from './translate.ts'
+import { discoverFeedLinks, extractWithContent } from './content.ts'
+import { printBook } from './output.ts'
+import { optionsForm } from './options.ts'
+import { summarize, translate } from './translate.ts'
 import type { Capture, Article } from './types.ts'
 
 const $ = (id:string)=>document.getElementById(id) as HTMLInputElement
 const status = (s:string)=>{ $('status').textContent=s }
 const params = new URLSearchParams(location.search)
 const extension = /^(moz|chrome)-extension:$/.test(location.protocol)
-const network = (url:string)=>{
+const form=optionsForm(extension,status)
+const network = async (url:string)=>{
+  checkJob()
   if (!/^https?:\/\//i.test(url)) throw Error('Only web links are supported.')
-  return fetch(url,{credentials:extension?'include':'omit',signal:AbortSignal.timeout(20000)})
+  const timeout=AbortSignal.timeout(20000)
+  const signal=controller?AbortSignal.any([controller.signal,timeout]):timeout
+  const response=await fetch(url,{credentials:extension && $('includeCookies').checked?'include':'omit',signal,referrerPolicy:'no-referrer'})
+  if(extension && $('openBlocked').checked && [401,403].includes(response.status) &&
+     (queue.some(page=>page.url===url) || $('links').value.split(/\s+/).includes(url))){
+    const api=(globalThis as any).browser ?? (globalThis as any).chrome
+    await api.tabs.create({url,active:false})
+  }
+  return response
 }
 type Queued = Capture & { added?:number, article?:Article, missingLinkedArticle?:string }
 let queue:Queued[] = [], books:Book[] = []
@@ -80,12 +93,17 @@ function render() {
     const remove=action('Remove',()=>editQueue(()=>removeQueued([page.url])))
     remove.setAttribute('aria-label','Remove '+page.url+' from the queue')
     row.append(select,source,remove)
+    if(page.images && !page.responses && !Object.keys(page.images).length){
+      const note=document.createElement('small')
+      note.textContent='Only this page was captured. For more images or thread pages, use the extension.'
+      row.append(note)
+    }
     if(page.missing && page.missing>0){
       const warning=document.createElement('small')
       warning.textContent=omission(page.missing)+(extension?'. Try reloading the article.':'. Try adding this page with the extension.')
       row.append(warning)
     }
-    const missingUrl=page.article?.missingLinkedArticle ?? page.missingLinkedArticle
+    const missingUrl=page.missingLinkedArticle ?? page.article?.missingLinkedArticle
     if(missingUrl && /^https?:\/\//i.test(missingUrl)){
       const warning=document.createElement('small')
       const articleLink=document.createElement('a')
@@ -94,7 +112,7 @@ function render() {
       articleLink.rel='noopener noreferrer'
       articleLink.textContent='Open linked article'
       warning.append('Hacker News discussion is ready. Dala couldn’t save the linked article. ',articleLink,
-        extension?' and add it from the extension.':' and use Add to Dala to include it separately.')
+        extension?' and add it from the extension.':' and use Add to Dala, or download this thread with the extension.')
       row.append(warning)
     }
     return row
@@ -178,14 +196,26 @@ async function prepareLink(href:string):Promise<Queued> {
   return page
 }
 
-async function addLinks(){
-  const urls=readLinks($('links'))
-  for(const href of urls){
+async function addLinks(download=false){
+  const raw=readLinks($('links'))
+  if(!raw.size) return
+  const urls=await discoverFeedLinks([...raw],form.read(),network)
+  if(!urls.length) throw Error('No posts were found in that date range.')
+  for(const [index,href] of urls.entries()){
+    advance(index,urls.length)
+    status('Adding '+(index+1)+' of '+urls.length+' · '+href)
+    $('finish').hidden=!download || !queue.some(page=>!needsCapture(page))
     if(queue.some(page=>page.url===href && !needsCapture(page))) continue
-    await add(await prepareLink(href))
+    const page=await prepareLink(href)
+    if(finishing){
+      controller=new AbortController()
+      return
+    }
+    checkJob()
+    await add(page)
   }
   $('links').value=''
-  if(urls.size) status(queue.some(needsCapture)?'Check the queue for pages that need capture.':'Pages added.')
+  if(urls.length) status(queue.some(needsCapture)?'Check the queue for pages that need capture.':'Pages added.')
 }
 
 async function changeQueue(remove:string[], put:Queued[] = []) {
@@ -251,44 +281,149 @@ $('save-links').onclick=()=>editQueue(async()=>{
   status('Queue updated.')
 })
 
+let controller:AbortController|undefined
+let finishing=false
+let retryPages:Queued[]=[]
+let originalPages:Queued[]=[]
+const progress=document.getElementById('progress') as HTMLProgressElement
+
+function advance(done:number,total:number){
+  progress.max=Math.max(total,1)
+  progress.value=done
+}
+function checkJob(){
+  controller?.signal.throwIfAborted()
+}
+$('cancel').onclick=()=>controller?.abort()
+$('finish').onclick=()=>{
+  finishing=true
+  controller?.abort()
+  $('finish').hidden=true
+}
+$('retry').onclick=()=>queueAction(async()=>{
+  const pages=[]
+  for(const page of retryPages){
+    const saved=queue.find(row=>row.url===page.url)
+    const ready=saved && !needsCapture(saved)?saved:await prepareLink(page.url)
+    checkJob()
+    await add(ready)
+    pages.push(ready)
+  }
+  await convert(pages)
+})
+$('original').onclick=()=>queueAction(()=>convert(originalPages,true))
+
 async function queueAction(run:()=>Promise<void>) {
+  if(controller) return
+  controller=new AbortController()
+  finishing=false
   $('add').disabled=$('download').disabled=$('links').readOnly=true
+  $('queue').setAttribute('aria-busy','true')
+  $('cancel').hidden=progress.hidden=false
+  $('retry').hidden=$('original').hidden=true
+  progress.removeAttribute('value')
   try {
     await run()
   } catch (error) {
-    report(error)
+    if(controller.signal.aborted) status('Cancelled. Your queue is unchanged except for pages already added.')
+    else report(error)
   } finally {
+    controller=undefined
+    $('queue').removeAttribute('aria-busy')
     $('add').disabled=$('download').disabled=$('links').readOnly=false
+    $('cancel').hidden=$('finish').hidden=progress.hidden=true
   }
 }
 
-async function convert(pages:Queued[]) {
-  if(!pages.length) throw Error('Add pages to the queue first.')
-  if(!extension && pages.some(needsCapture)) throw Error('Open and add the pages marked “Needs capture” before downloading.')
-  const provider=$('translation').value
-  const language=$('language').value
-  const chapters=[]
-  for(const page of pages){
-    status('Preparing '+page.url)
-    let article=page.article ?? await extract(page,extension?network:undefined)
-    if(provider) article=await translate(article,{provider,language,model:$('model').value,key:$('key').value,endpoint:$('endpoint').value})
-    chapters.push({article,page})
+async function convert(pages:Queued[],original=false) {
+  const options=form.read()
+  if(!pages.length) throw Error('Paste a link or add a page from your bookmarks.')
+  retryPages=[]
+  const unavailable=pages.filter(page=>!extension && needsCapture(page) && !options.archive)
+  if(unavailable.length && !finishing){
+    retryPages=unavailable
+    $('retry').hidden=false
+    throw Error('Open and add the pages marked “Needs capture” before downloading.')
   }
+  const chapters:{article:Article,page:Queued}[]=[]
+  const translateBook=!original && !!options.translation.provider
+  const customize=options.noComments || options.commentsOnly || options.hnComments || options.archive || options.thumbnails || options.forum
+  for(const [i,page] of pages.entries()){
+    advance(i,pages.length+1)
+    $('finish').hidden=finishing || !chapters.length
+    status('Preparing '+(i+1)+' of '+pages.length+' · '+page.url)
+    try {
+      // HN's CSP can leave the bookmarklet with only the displayed thread.
+      // Its public API can still provide structured replies from the site.
+      const hn=new URL(page.url).hostname==='news.ycombinator.com'
+      const source=page.article && !customize?page.article:
+        await extractWithContent(page,options,extension || customize || hn || !page.html?network:undefined)
+      checkJob()
+      let article=source
+      if(!original && (options.summary || translateBook)){
+        try {
+          if(options.summary) article=await summarize(article,options.translation,controller?.signal)
+          if(translateBook) article=await translate(article,options.translation,controller?.signal)
+        } catch(error) {
+          checkJob()
+          originalPages=pages
+          $('original').hidden=false
+          throw error
+        }
+      }
+      checkJob()
+      chapters.push({article,page})
+    } catch(error) {
+      if(finishing && controller?.signal.aborted){
+        controller=new AbortController()
+        retryPages.push(...pages.slice(i))
+        break
+      }
+      checkJob()
+      if(!$('original').hidden) throw error
+      retryPages.push(page)
+      $('retry').hidden=false
+      if(pages.length===1) throw error
+    }
+  }
+  $('finish').hidden=true
+  $('retry').hidden=!retryPages.length
+  if(!chapters.length) throw Error('No pages could be saved. Open them and use Add to Dala, then retry.')
   const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
-  const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:undefined)
-  download(bytes,title+'.epub')
-  for(const [index,page] of pages.entries()){
+  status('Making your book…')
+  advance(pages.length,pages.length+1)
+  const lang=translateBook && options.translation.display==='replace'?options.translation.language:undefined
+  // Where CSP prevented collection, fetch public illustrations at export.
+  // Never retry a throttled image host for the rest of this book.
+  const limited=new Set<string>()
+  const images=async(url:string)=>{
+    const {hostname,protocol}=new URL(url)
+    if(limited.has(hostname)) throw Error('Image host asked us to wait.')
+    if(!extension && (protocol!=='https:' || !['upload.wikimedia.org','i.ytimg.com','img.youtube.com'].includes(hostname))){
+      throw Error('Image unavailable in this capture.')
+    }
+    const response=await network(url)
+    if(response.status===429) limited.add(hostname)
+    return response
+  }
+  const {bytes,missing,missingByChapter}=await makeBook(title,chapters,images,lang,options)
+  checkJob()
+  const pdf=options.outputFormat==='pdf'
+  if(pdf) await printBook(bytes,options.pdfPageSize)
+  else download(bytes,title+'.epub')
+  advance(1,1)
+  for(const [index,{page,article}] of chapters.entries()){
     const row=queue.find(q=>q.url===page.url && q.added===page.added)
     const count=missingByChapter[index]
-    const missingLinkedArticle=chapters[index].article.missingLinkedArticle
-    if(!row || ((row.missing??0)===count && row.missingLinkedArticle===missingLinkedArticle)) continue
+    if(!row || ((row.missing??0)===count && row.missingLinkedArticle===article.missingLinkedArticle)) continue
     row.missing=count
-    row.missingLinkedArticle=missingLinkedArticle
+    row.missingLinkedArticle=article.missingLinkedArticle
     if(persistent) await records('queue',row)
   }
   if(persistent) channel?.postMessage('queue')
   await save(title,bytes)
-  status('EPUB ready.'+(missing?' '+omission(missing)+'.':''))
+  status((pdf?'Choose Save as PDF in the print dialog.':'EPUB ready.')+(missing?' '+omission(missing)+'.':'')+
+    (retryPages.length?' Skipped '+retryPages.length+' pages. Retry to make a separate book.':''))
 }
 
 async function openFile(file:File) {
@@ -316,19 +451,12 @@ $('export').onclick=async()=>{
   books.forEach((b,i)=>zip.file(i+'/'+b.title.replace(/[\\/]/g,'_')+'.epub',b.bytes))
   download(await zip.generateAsync({type:'arraybuffer'}),'dala-library.zip')
 }
-$('add').onclick=()=>queueAction(addLinks)
+$('add').onclick=()=>queueAction(()=>addLinks())
 $('links').oninput=()=>$('links').removeAttribute('aria-invalid')
 $('download').onclick=()=>queueAction(async()=>{
-  await addLinks()
+  await addLinks(true)
   await convert([...queue])
 })
-$('translation').onchange=()=>{
-  const provider=$('translation').value
-  $('key').value=''
-  $('languages').hidden=!provider
-  $('llm').hidden=provider==='google'
-  $('local').hidden=provider!=='Local'
-}
 $('persist').onchange=()=>{
   persistent=$('persist').checked
   localStorage.setItem('dala:persist',String(persistent))
@@ -388,13 +516,22 @@ async function start(){
   const incoming=job?.captures ?? value
   const pages:Queued[]=Array.isArray(incoming)?incoming:[incoming]
   if(job?.title) $('title').value=job.title
+  if(job?.options){
+    if(job.options.forumPages || job.options.maxForumPages) job.options.forum=true
+    const saved=(await storage.get('savedOptions')).savedOptions
+    form.apply(job.options,{...job.options.translation,llm_api_key:saved?.llm_api_key})
+  }
   for(const p of pages) {
     if(!p.html && !params.has('download')) Object.assign(p,await prepareLink(p.url))
     await add(p)
   }
   await storage.remove(key)
   history.replaceState(null,'',location.pathname)
-  if(params.has('download')) await queueAction(()=>convert(pages))
+  if(params.has('download')) await queueAction(async()=>{
+    const options=form.read()
+    const selected=options.feed?(await discoverFeedLinks(pages.map(p=>p.url),options,network)).map(url=>({url})):pages
+    await convert(selected)
+  })
   else status('Added ✓ ('+queue.length+' in queue)')
 }
 start().catch(report)

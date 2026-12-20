@@ -38,6 +38,7 @@ try {
         const touch=width===390
         const context=await browser.newContext({viewport:{width,height:820},hasTouch:touch})
         context.setDefaultTimeout(10000)
+        await context.route("https://**/*",route=>route.abort())
         context.on('page',p=>p.on('pageerror',e=>console.error(e.message)))
         // Record the receipt before the one-second timer closes the receiver.
         // Polling a background tab with requestAnimationFrame can miss it on WebKit.
@@ -172,7 +173,7 @@ try {
         await site.waitForSelector('#books li',{state:'detached'})
         await site.setInputFiles('#file',library)
         await site.waitForSelector('#books li')
-        await site.locator('#settings summary').click()
+        await site.locator('#settings > summary').click()
         await site.uncheck('#persist')
         await page.goto(articleOrigin+'/transient-one')
         const transient=context.waitForEvent('page')

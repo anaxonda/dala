@@ -41,3 +41,13 @@ iframe{display:block;width:100%;height:100%;border:0}
 #install li{display:list-item;border:0;padding:.3rem 0}
 #install-status:empty{display:none}
 #bookmark{cursor:grab}
+[hidden]{display:none!important}
+#progress{display:block;accent-color:var(--green);margin:.8em 0;width:100%}
+#settings details{padding-top:.8em;margin-top:.8em;border-top:1px solid var(--line)}
+#settings p{color:#47655c;font-size:.9em;margin:.35em 0}
+#settings label{font-weight:500}
+#settings input,#settings select{padding:.5rem .65rem}
+#settings input[type=checkbox]{accent-color:var(--green)}
+#settings input[type=date],#settings select{min-width:0;max-width:100%}
+#settings .row{gap:.5rem 1rem}
+#queue-panel:has([aria-busy=true]) .queue-tools{opacity:.65}
