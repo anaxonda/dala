@@ -1,0 +1,146 @@
+(() => {
+    const capturePrefix = "dalaCapture:";
+    const expiryMs = 10 * 60 * 1000;
+    const maxHtmlLength = 1_500_000;
+
+    function localCapture(url, html) {
+        return {url, ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
+    }
+
+    function isPage(url) {
+        try {
+            return ["https:", "http:"].includes(new URL(url).protocol);
+        } catch {
+            return false;
+        }
+    }
+
+    async function serverAvailable() {
+        const {savedOptions} = await browser.storage.local.get("savedOptions");
+        const url = normalizeServerUrl(savedOptions?.server_url);
+        try {
+            const response = await fetch(`${url}/ping`, {
+                signal: AbortSignal.timeout(1000), cache: "no-store", credentials: "omit"
+            });
+            return response.ok && (await response.json()).status === "ok";
+        } catch {
+            return false;
+        }
+    }
+
+    async function captureTab(tab) {
+        if (!isPage(tab?.url)) return null;
+        try {
+            const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture"});
+            if (captured?.url === tab.url) return localCapture(tab.url, captured.html);
+        } catch {
+            // Content scripts may be unavailable on existing tabs after an update.
+        }
+        try {
+            if (globalThis.chrome?.scripting) {
+                const [result] = await chrome.scripting.executeScript({
+                    target: {tabId: tab.id},
+                    func: () => [location.href, document.documentElement.outerHTML]
+                });
+                if (result?.result[0] === tab.url) return localCapture(tab.url, result.result[1]);
+            } else {
+                const [[url, html]] = await browser.tabs.executeScript(tab.id, {
+                    code: "[location.href, document.documentElement.outerHTML]"
+                });
+                if (url === tab.url) return localCapture(url, html);
+            }
+        } catch {
+            // The extension may have no script access on a restricted page.
+        }
+        return {url: tab.url};
+    }
+
+    async function openApp(mode, captures) {
+        const url = new URL(browser.runtime.getURL("app/index.html"));
+        let key;
+        if (captures) {
+            const now = Date.now();
+            const storage = await browser.storage.local.get(null);
+            const expired = Object.keys(storage).filter(name =>
+                name.startsWith(capturePrefix) && now - Number(name.split(":")[1]) > expiryMs
+            );
+            if (expired.length) await browser.storage.local.remove(expired);
+
+            key = `${capturePrefix}${now}:${crypto.randomUUID()}`;
+            await browser.storage.local.set({[key]: captures});
+            url.searchParams.set(mode, "1");
+            url.searchParams.set("capture", key);
+        }
+        try {
+            await browser.tabs.create({url: url.href});
+        } catch (error) {
+            if (key) await browser.storage.local.remove(key);
+            throw error;
+        }
+    }
+
+    async function openSources(mode, sources, bundle = false, captured = null) {
+        const tabs = await browser.tabs.query({});
+        const captures = [];
+        let remainingHtml = maxHtmlLength;
+        for (const source of sources) {
+            const url = typeof source === "string" ? source : source.url;
+            if (!isPage(url)) continue;
+            const tab = tabs.find(item => item.url === url);
+            const page = captured?.url === url ? localCapture(url, captured.html) : await captureTab(tab);
+            if (page?.html && page.html.length <= remainingHtml) {
+                remainingHtml -= page.html.length;
+                captures.push(page);
+            } else {
+                captures.push({url});
+            }
+        }
+        if (!captures.length) throw new Error("Choose an HTTP or HTTPS page.");
+        await openApp(mode, bundle ? captures : captures[0]);
+    }
+
+    async function handle(message, sender) {
+        if (message.action === "dala-bookmarklet") {
+            const {url, html} = message.capture || {};
+            // Page messages may request a capture of their own document only.
+            if (sender.frameId !== 0 || sender.url !== url || !isPage(url)) {
+                throw new Error("Dala can only add the current web page.");
+            }
+            await openApp("add", localCapture(url, html));
+            return;
+        }
+        if (sender.tab || sender.url !== browser.runtime.getURL("launch.html")) {
+            throw new Error("This action is available from the Dala toolbar.");
+        }
+
+        if (message.action === "dala-open-app") {
+            await openApp();
+            return;
+        }
+        const [tab] = await browser.tabs.query({active: true, currentWindow: true});
+        if (!isPage(tab?.url)) throw new Error("Choose an HTTP or HTTPS page.");
+        if (message.action === "dala-download-page") {
+            const capture = await captureTab(tab);
+            await downloadFromShortcut(tab.url, capture?.html || null, tab.id);
+        } else {
+            await openApp("add", await captureTab(tab));
+        }
+    }
+
+    const actions = new Set(["dala-bookmarklet", "dala-open-app", "dala-download-page", "dala-add-page"]);
+    browser.runtime.onMessage.addListener((message, sender, respond) => {
+        if (!actions.has(message?.action)) return;
+        handle(message, sender).then(
+            () => respond({ok: true}),
+            error => respond({ok: false, error: error.message})
+        );
+        return true;
+    });
+
+    async function queuePage(url, title) {
+        if (await serverAvailable()) await addToQueue(url, title);
+        else await openSources("add", [url]);
+    }
+
+    globalThis.dalaExtension = {serverAvailable, openSources, queuePage};
+})();

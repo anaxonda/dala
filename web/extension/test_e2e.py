@@ -1,0 +1,232 @@
+"""Exercise the built, temporary extensions without a Python Dala server.
+
+Run with the repo's Python environment after building both extensions:
+    python web/extension/test_e2e.py
+"""
+
+import concurrent.futures
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import quote
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import sync_playwright
+
+
+BUILD = Path(__file__).resolve().parents[1] / "build"
+ARTICLE_TITLE = "An article captured by Dala"
+CAPTURED_TEXT = "This paragraph came from the rendered page."
+PAGE = f"""<!DOCTYPE html>
+<html><head><title>{ARTICLE_TITLE}</title></head>
+<body><article><h1>{ARTICLE_TITLE}</h1>
+{("<p>A reading fixture contains enough text to be recognized as a full article. "
+  "The fixture avoids external servers and always produces the same response.</p>") * 8}
+</article><script>
+document.querySelector('article').append(Object.assign(document.createElement('p'), {{
+    textContent: '{CAPTURED_TEXT}'
+}}))
+</script></body></html>""".encode()
+
+BOOKMARKLET = """() => new Promise(resolve => {
+    const receive = event => {
+        if (event.source !== window || event.data?.type !== 'dala:added') return;
+        window.removeEventListener('message', receive);
+        resolve(event.data.ok);
+    };
+    window.addEventListener('message', receive);
+    window.postMessage({type: 'dala:add', id: 'test'}, location.origin);
+    setTimeout(() => resolve(false), 5000);
+})"""
+
+
+class FixtureHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def log_message(self, *_):
+        pass
+
+
+def wait_for(check, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise AssertionError("Timed out waiting for the extension")
+
+
+def check_epub(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as epub:
+        assert epub.read("mimetype") == b"application/epub+zip"
+        xhtml = b"".join(epub.read(name) for name in epub.namelist() if name.endswith(".xhtml"))
+        assert CAPTURED_TEXT.encode() in xhtml
+
+
+def chromium_test(url, scratch):
+    extension = BUILD / "extension-chromium"
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            scratch / "chromium",
+            executable_path=os.getenv("CHROMIUM_BIN", "/usr/bin/chromium"),
+            headless=True,
+            args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}"],
+        )
+        try:
+            article = context.pages[0]
+            article.goto(url)
+            article.wait_for_function("document.documentElement.dataset.dala === '1'")
+            with context.expect_page() as new_tab:
+                assert article.evaluate(BOOKMARKLET)
+            app = new_tab.value
+            app.locator("#queue").get_by_text("✓ " + url).wait_for()
+            with app.expect_download() as download:
+                app.locator("#download").click()
+            check_epub(download.value.path().read_bytes())
+        finally:
+            context.close()
+
+
+class Marionette:
+    def __init__(self, connection):
+        self.connection = connection
+        self.stream = connection.makefile("rb")
+        self.call_id = 0
+        assert self.receive()["marionetteProtocol"] == 3
+
+    def receive(self):
+        length = b""
+        while (byte := self.stream.read(1)) != b":":
+            if not byte:
+                raise EOFError("Firefox closed the Marionette connection")
+            length += byte
+        return json.loads(self.stream.read(int(length)))
+
+    def call(self, command, **parameters):
+        self.call_id += 1
+        message = json.dumps([0, self.call_id, command, parameters]).encode()
+        self.connection.sendall(str(len(message)).encode() + b":" + message)
+        kind, identifier, error, result = self.receive()
+        assert kind == 1 and identifier == self.call_id
+        if error:
+            raise AssertionError(f"{command}: {error}")
+        return result
+
+    def script(self, script, asynchronous=False):
+        command = "WebDriver:ExecuteAsyncScript" if asynchronous else "WebDriver:ExecuteScript"
+        return self.call(command, script=script, args=[], sandbox=None)["value"]
+
+
+def firefox_test(url, scratch):
+    extension = BUILD / "extension-firefox"
+    profile = scratch / "firefox"
+    profile.mkdir()
+    downloads = scratch / "downloads"
+    downloads.mkdir()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    # Keep profiles isolated from any Dala server already running on this
+    # machine. The article fixture stays directly reachable.
+    pac = quote(
+        'function FindProxyForURL(url, host) {'
+        'return url.startsWith("http://127.0.0.1:8000/") ? "PROXY 127.0.0.1:9" : "DIRECT";'
+        '}'
+    )
+    proxy_url = "data:application/x-ns-proxy-autoconfig," + pac
+    (profile / "user.js").write_text(
+        f'user_pref("marionette.port", {port});\n'
+        'user_pref("network.proxy.type", 2);\n'
+        f'user_pref("network.proxy.autoconfig_url", {json.dumps(proxy_url)});\n'
+        'user_pref("network.proxy.allow_hijacking_localhost", true);\n'
+        'user_pref("browser.download.folderList", 2);\n'
+        'user_pref("browser.download.useDownloadDir", true);\n'
+        'user_pref("browser.download.always_ask_before_handling_new_types", false);\n'
+        'user_pref("devtools.console.stdout.content", true);\n'
+        f'user_pref("browser.download.dir", {json.dumps(str(downloads))});\n'
+        'user_pref("browser.helperApps.neverAsk.saveToDisk", "application/epub+zip,application/octet-stream");\n'
+    )
+    firefox = os.getenv("FIREFOX_BIN", "/usr/bin/firefox")
+    with (scratch / "firefox.log").open("w") as log:
+        process = subprocess.Popen(
+            [firefox, "--headless", "--no-remote", "--profile", str(profile), "--marionette"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            def connect():
+                if process.poll() is not None:
+                    raise AssertionError((scratch / "firefox.log").read_text())
+                try:
+                    return socket.create_connection(("127.0.0.1", port), timeout=15)
+                except ConnectionRefusedError:
+                    return None
+
+            with wait_for(connect, timeout=30) as connection:
+                client = Marionette(connection)
+                client.call("WebDriver:NewSession", capabilities={})
+                client.call("Addon:Install", path=str(extension), temporary=True)
+                client.call("WebDriver:Navigate", url=url)
+                wait_for(lambda: client.script("return document.documentElement.dataset.dala === '1'"))
+                before = client.call("WebDriver:GetWindowHandles")
+                assert client.script(f"const done=arguments[0]; ({BOOKMARKLET})().then(done);", asynchronous=True)
+                # Marionette's content commands reject privileged extension tabs.
+                # Confirm the queue tab opened, then trigger the configured
+                # download shortcut from the ordinary article tab.
+                windows = wait_for(lambda: (
+                    handles if len(handles := client.call("WebDriver:GetWindowHandles")) > len(before) else None
+                ))
+                client.call("WebDriver:SwitchToWindow", handle=before[0])
+                client.call("WebDriver:PerformActions", actions=[{
+                    "type": "key",
+                    "id": "keyboard",
+                    "actions": [
+                        {"type": "keyDown", "value": "\ue009"},
+                        {"type": "keyDown", "value": "\ue008"},
+                        {"type": "keyDown", "value": "E"},
+                        {"type": "keyUp", "value": "E"},
+                        {"type": "keyUp", "value": "\ue008"},
+                        {"type": "keyUp", "value": "\ue009"},
+                    ],
+                }])
+                try:
+                    wait_for(lambda: len(client.call("WebDriver:GetWindowHandles")) > len(windows))
+                    epub = wait_for(lambda: next(iter(downloads.glob("*.epub")), None))
+                except AssertionError as error:
+                    raise AssertionError((scratch / "firefox.log").read_text()) from error
+                wait_for(lambda: zipfile.is_zipfile(epub))
+                check_epub(epub.read_bytes())
+        finally:
+            process.terminate()
+            process.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="dala-extension-e2e-") as directory:
+        scratch = Path(directory)
+        with ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            url = f"http://127.0.0.1:{server.server_port}/article"
+            try:
+                with concurrent.futures.ThreadPoolExecutor(2) as executor:
+                    tests = [(test.__name__, executor.submit(test, url, scratch))
+                             for test in (chromium_test, firefox_test)]
+                    for name, result in tests:
+                        result.result()
+                        print(f"{name}: downloaded an EPUB containing the rendered page")
+            finally:
+                server.shutdown()

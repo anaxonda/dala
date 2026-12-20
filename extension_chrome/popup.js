@@ -913,16 +913,20 @@ async function autoDetectForumForActiveTab(tab) {
     let detected = isLikelyForumUrl(tab.url);
     if (!detected) {
         try {
-            const results = await new Promise((resolve) => {
-                chrome.scripting.executeScript({
-                    target: { tabId: tab.id },
+            let html;
+            if (globalThis.chrome?.scripting) {
+                const results = await chrome.scripting.executeScript({
+                    target: {tabId: tab.id},
                     func: () => document.documentElement.outerHTML
-                }, (res) => {
-                    if (chrome.runtime.lastError) resolve(null);
-                    else resolve(res);
                 });
-            });
-            detected = !!(results && results[0] && isLikelyForumHtml(results[0].result));
+                html = results[0]?.result;
+            } else {
+                const results = await browser.tabs.executeScript(tab.id, {
+                    code: "document.documentElement.outerHTML"
+                });
+                html = results[0];
+            }
+            detected = !!html && isLikelyForumHtml(html);
         } catch (e) {
             console.warn("Forum auto-detect failed", e);
         }
@@ -1016,13 +1020,14 @@ async function retryFailedSources() {
 
 async function updateBadgeCount(count) {
     const res = await browser.storage.local.get("downloadActive");
+    const action = browser.browserAction || globalThis.chrome?.action;
     if (res.downloadActive) {
-        chrome.action?.setBadgeText({ text: "..." });
-        chrome.action?.setBadgeBackgroundColor({ color: "#FFA500" });
+        action?.setBadgeText({ text: "..." });
+        action?.setBadgeBackgroundColor({ color: "#FFA500" });
         return;
     }
-    chrome.action?.setBadgeText({ text: count > 0 ? count.toString() : "" });
-    chrome.action?.setBadgeBackgroundColor({ color: "#e85a4f" });
+    action?.setBadgeText({ text: count > 0 ? count.toString() : "" });
+    action?.setBadgeBackgroundColor({ color: "#e85a4f" });
 }
 
 function debounce(fn, delay) {

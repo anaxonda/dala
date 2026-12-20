@@ -46,7 +46,8 @@ if (!globalThis.browser) {
         browser.storage = {
             local: {
                 get: wrapAsync(chrome.storage.local.get, chrome.storage.local),
-                set: wrapAsync(chrome.storage.local.set, chrome.storage.local)
+                set: wrapAsync(chrome.storage.local.set, chrome.storage.local),
+                remove: wrapAsync(chrome.storage.local.remove, chrome.storage.local)
             },
             onChanged: chrome.storage.onChanged
         };

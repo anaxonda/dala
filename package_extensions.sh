@@ -4,10 +4,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-CHROME_DIR="$ROOT_DIR/extension_chrome"
-FIREFOX_DIR="$ROOT_DIR/firefox_extension"
+CHROME_DIR="$ROOT_DIR/web/build/extension-chromium"
+FIREFOX_DIR="$ROOT_DIR/web/build/extension-firefox"
 
-VERSION="$(sed -n 's/.*"version": "\(.*\)",/\1/p' "$CHROME_DIR/manifest.json" | head -n 1)"
+VERSION="$(sed -n 's/.*"version": "\(.*\)",/\1/p' "$ROOT_DIR/extension_chrome/manifest.json" | head -n 1)"
 PY_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT_DIR/pyproject.toml" | head -n 1)"
 
 if [[ -z "$VERSION" ]]; then
@@ -19,6 +19,15 @@ if [[ -z "$PY_VERSION" ]]; then
   echo "Could not determine Python package version from pyproject.toml."
   exit 1
 fi
+
+(
+  cd "$ROOT_DIR/web"
+  if [[ ! -x node_modules/.bin/esbuild ]]; then
+    npm ci
+  fi
+  npm run build
+  node extension/build.mjs
+)
 
 mkdir -p "$DIST_DIR"
 

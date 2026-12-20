@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src https: http://localhost:* http://127.0.0.1:*; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Dala · Reading queue</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><strong>◫ Dala</strong><nav><a href="#library">My books</a><a href="#settings">Settings</a></nav></header>
+<main>
+<p class="kicker">WEB TO EPUB</p>
+<h1>Reading queue</h1>
+<p id="hint">Add pages with the bookmarklet or paste links below.</p>
+<div id="status" role="status" aria-live="polite"></div>
+<section>
+<label for="links">Page links</label>
+<textarea rows="3" id="links" placeholder="One URL per line"></textarea>
+<button id="add">Add links</button>
+<ol id="queue"></ol>
+<div class="row"><input id="title" aria-label="Book title" placeholder="Book title (optional)"><button id="download">Download EPUB</button></div>
+</section>
+<details id="settings">
+<summary>Settings</summary>
+<label><input type="checkbox" checked id="persist"> Keep queue and new books on this device</label>
+<p>Turn this off to keep new pages in this tab only. Existing books stay in My books.</p>
+<label for="translation">Translation</label>
+<select id="translation"><option value="">Keep original</option><option value="google">Google Translate</option><option>OpenRouter</option><option>OpenAI</option><option>Local</option></select>
+<div id="languages" hidden>
+<p>Translation sends article text to the selected service. Keys stay in this tab.</p>
+<label>Target language code <input id="language" value="es"></label>
+<div id="llm"><label>Model <input id="model"></label><label>API key <input type="password" autocomplete="off" id="key"></label>
+<label id="local">Local API base URL <input id="endpoint" value="http://localhost:11434/v1"></label></div>
+</div>
+</details>
+<section id="library">
+<h2>My books</h2>
+<ul id="books"></ul>
+<button class="secondary" id="export">Download all</button>
+<button class="secondary" id="open">Open EPUB or library</button>
+<input type="file" id="file" accept=".zip,.epub" hidden>
+</section>
+<section id="install">
+<h2>Add pages from your browser</h2>
+<p>Drag <a id="bookmark">Add to Dala</a> to your bookmarks bar. Open an article and tap the bookmark to add it. The page and available images go to this site's queue on this device.</p>
+<details><summary>On iPhone or iPad</summary><p>Sync your Safari bookmarks with iCloud, or copy the code below. Bookmark this page, edit the bookmark, rename it Add to Dala and replace its address with the code. Run it from Safari’s bookmarks on an article.</p></details>
+<details><summary>On Android</summary><p>Sync desktop bookmarks or copy the code. Bookmark this page and edit its name to Add to Dala. Paste the code into the URL field. On an article, type Add to Dala in the address bar and select the bookmark suggestion.</p></details>
+<button id="copy" class="secondary">Copy bookmarklet</button>
+</section>
+</main>
+<dialog><button id="close">Close reader</button><iframe title="Book reader"></iframe></dialog>
+</body></html>

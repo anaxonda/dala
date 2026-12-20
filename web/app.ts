@@ -1,0 +1,199 @@
+import JSZip from 'jszip'
+import { extract } from './extract.ts'
+import { makeBook } from './epub.ts'
+import { createReaderHtml, READER_SCRIPT } from './vendor/reader.ts'
+import { records, type Book } from './store.ts'
+import { bookmarklet, receive } from './bookmarklet.ts'
+import { translate } from './translate.ts'
+import type { Capture, Article } from './types.ts'
+
+const $ = (id:string)=>document.getElementById(id) as HTMLInputElement
+const status = (s:string)=>{ $('status').textContent=s }
+const params = new URLSearchParams(location.search)
+const extension = /^(moz|chrome)-extension:$/.test(location.protocol)
+const network = (url:string)=>{
+  if (!/^https?:\/\//i.test(url)) throw Error('Only web links are supported.')
+  return fetch(url,{credentials:extension?'include':'omit',signal:AbortSignal.timeout(20000)})
+}
+type Queued = Capture & { added?:number, article?:Article }
+let queue:Queued[] = [], books:Book[] = []
+let persistent = true
+const channel = typeof BroadcastChannel==='function' ? new BroadcastChannel('dala') : undefined
+
+function download(bytes:ArrayBuffer,name:string) {
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([bytes],{type:name.endsWith('.epub')?'application/epub+zip':'application/zip'}))
+  link.download=name.replace(/[\\/:*?"<>|]/g,'_')
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+}
+function action(label:string, fn:()=>Promise<void>) {
+  const b=document.createElement('button')
+  b.textContent=label
+  b.className='secondary'
+  b.onclick=()=>fn().catch(report)
+  return b
+}
+function report(e:unknown) {
+  status(e instanceof Error?e.message:String(e))
+}
+function render() {
+  $('queue').replaceChildren(...queue.map(page=>{
+    const row=document.createElement('li')
+    const link=document.createElement('a')
+    link.href=page.url
+    link.target='_blank'
+    link.rel='noopener noreferrer'
+    link.textContent=(page.html||page.article?'✓ ':'Open and add · ')+page.url
+    row.append(link,action('Remove',async()=>{
+      await records('queue',page.url).catch(e=>{ if(persistent) throw e })
+      queue=queue.filter(p=>p!==page)
+      render()
+    }))
+    return row
+  }))
+  $('books').replaceChildren(...books.map(book=>{
+    const row=document.createElement('li')
+    const title=document.createElement('span')
+    title.textContent=book.title
+    row.append(title,action('Read',async()=>{
+      const html=await createReaderHtml(book.bytes)
+      document.querySelector('iframe')!.srcdoc=html.replace('<html ', '<html data-book-id="'+book.id+'" ').replace('<script>'+READER_SCRIPT+'</script>','<script src="reader.js"></script>')
+      document.querySelector('dialog')!.showModal()
+    }),action('Save EPUB',async()=>download(book.bytes,book.title+'.epub')),action('Remove',async()=>{
+      await records('books',book.id).catch(e=>{ if(persistent) throw e })
+      books=books.filter(b=>b!==book)
+      render()
+    }))
+    return row
+  }))
+}
+async function add(page:Queued) {
+  if (!/^https?:\/\//i.test(page.url)) throw Error('Use an HTTP or HTTPS page.')
+  const i=queue.findIndex(p=>p.url===page.url)
+  if(i>=0 && !page.html && !page.article && (queue[i].html || queue[i].article)) return queue.length
+  page.added=queue[i]?.added ?? Date.now()
+  if(persistent) await records('queue',page)
+  if(i>=0) queue[i]=page
+  else queue.push(page)
+  channel?.postMessage('queue')
+  render()
+  return queue.length
+}
+async function save(title:string,bytes:ArrayBuffer) {
+  const book={title,bytes,id:crypto.randomUUID()}
+  if(persistent) await records('books',book)
+  books.unshift(book)
+  render()
+}
+async function addLinks(){
+  for(const raw of $('links').value.trim().split(/\s+/).filter(Boolean)){
+    const url=new URL(raw)
+    const page:Queued={url:url.href}
+    if(extension || (url.hostname==='news.ycombinator.com' && url.pathname==='/item')){
+      try { page.article=await extract(page,network) }
+      catch { /* Keep a checklist entry so the user can add the rendered page. */ }
+    } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
+      const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
+      if(res.ok) page.html=await res.text()
+    }
+    await add(page)
+  }
+  $('links').value=''
+  status(queue.some(p=>!p.html&&!p.article)?'Open each unchecked link and use Add to Dala.':'Pages added.')
+}
+
+async function convert(pages:Queued[]) {
+  $('download').disabled=true
+  try {
+    if(!pages.length) throw Error('Add pages to the queue first.')
+    const provider=$('translation').value
+    const language=$('language').value
+    const chapters=[]
+    for(const page of pages){
+      if(!extension && !page.html && !page.article) throw Error('Open '+page.url+' and use Add to Dala first.')
+      status('Preparing '+page.url)
+      let article=page.article ?? await extract(page,extension?network:undefined)
+      if(provider) article=await translate(article,{provider,language,model:$('model').value,key:$('key').value,endpoint:$('endpoint').value})
+      chapters.push({article,page})
+    }
+    const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
+    const {bytes,missing}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
+    download(bytes,title+'.epub')
+    await save(title,bytes)
+    status('EPUB ready.'+(missing?' '+missing+' images could not be fetched'+(extension?'.':' without the extension.'):''))
+  } finally { $('download').disabled=false }
+}
+
+async function openFile(file:File) {
+  const bytes=await file.arrayBuffer()
+  const zip=await JSZip.loadAsync(bytes)
+  if(zip.file('META-INF/container.xml')) await save(file.name.replace(/\.epub$/i,''),bytes)
+  else {
+    const entries=zip.file(/\.epub$/i)
+    if(!entries.length) throw Error('No books found.')
+    for(const entry of entries) await save(entry.name.split('/').pop()!.slice(0,-5),await entry.async('arraybuffer'))
+  }
+}
+$('open').onclick=()=>$('file').click()
+$('file').onchange=()=>{const f=$('file').files?.[0]; if(f) openFile(f).catch(report)}
+$('close').onclick=()=>document.querySelector('dialog')!.close()
+$('export').onclick=async()=>{
+  if(!books.length) return status('No saved books yet.')
+  const zip=new JSZip()
+  books.forEach((b,i)=>zip.file(i+'/'+b.title.replace(/[\\/]/g,'_')+'.epub',b.bytes))
+  download(await zip.generateAsync({type:'arraybuffer'}),'dala-library.zip')
+}
+$('add').onclick=()=>addLinks().catch(report)
+$('download').onclick=()=>convert([...queue]).catch(report)
+$('translation').onchange=()=>{
+  const provider=$('translation').value
+  $('key').value=''
+  $('languages').hidden=!provider
+  $('llm').hidden=provider==='google'
+  $('local').hidden=provider!=='Local'
+}
+$('persist').onchange=()=>{
+  persistent=$('persist').checked
+  localStorage.setItem('dala:persist',String(persistent))
+  if(!persistent) status('New pages stay in this tab. Keep it open.')
+  else Promise.all([...queue.map(p=>records('queue',p)),...books.map(b=>records('books',b))]).catch(report)
+}
+async function loadQueue():Promise<Queued[]>{
+  const pages:Queued[]=await records('queue')
+  return pages.sort((a,b)=>(a.added??0)-(b.added??0))
+}
+async function start(){
+  try {
+    persistent=localStorage.getItem('dala:persist')!=='false'
+    if(persistent) {
+      queue=await loadQueue()
+    }
+    if(!params.has('receive')) books=await records('books')
+  } catch {persistent=false;status('Storage unavailable. Keep this tab open.')}
+  $('persist').checked=persistent
+  render()
+  if(channel) channel.onmessage=async()=>{if(persistent){queue=await loadQueue();render()}}
+  if(!extension){
+    const code=bookmarklet(new URL('index.html',location.href).href)
+    $('bookmark').setAttribute('href',code)
+    $('copy').onclick=()=>navigator.clipboard.writeText(code).then(()=>status('Bookmarklet copied.')).catch(report)
+    if(params.has('receive')) receive(add,status)
+    return
+  }
+  $('install').hidden=true
+  $('hint').textContent='Paste links or add pages from the Dala extension.'
+  const key=params.get('capture')
+  if(!key?.startsWith('dalaCapture:')) return
+  const api=(globalThis as any).browser ?? (globalThis as any).chrome
+  const storage=api.storage.local
+  const value=(await storage.get(key))[key]
+  if(!value) throw Error('Page capture expired. Add the page again.')
+  const pages:Capture[]=Array.isArray(value)?value:[value]
+  for(const p of pages) await add(p)
+  await storage.remove(key)
+  history.replaceState(null,'',location.pathname)
+  if(params.has('download')) await convert(pages)
+  else status('Added ✓ ('+queue.length+' in queue)')
+}
+start().catch(report)

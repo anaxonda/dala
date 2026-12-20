@@ -1,3 +1,7 @@
+## 2026-12-20 · Phase 3 results
+
+Both temporary extensions produced EPUBs with rendered-only text in Chromium and Firefox. The Firefox shortcut verified automatic fallback with the server unreachable. An earlier run contacted the existing server and created one test EPUB in Downloads. Its fixture contents were verified before removal. Server-specific background code stays separate. Packaging now builds the shared app, toolbar and capture bridge plus both browser bundles. Local XPI is unsigned. No mobile hardware or store upload.
+
 ## 2026-12-20 · Phase 2 results
 
 The 13 extraction checks, seven golden comparisons and two mocked translation tests passed. The browser EPUBs retained 425 of 425 normalized tokens, seven links, seven titles and one image. Discussion sections are inline and navigation, language and forum creator differ. See docs/parity.md. Across 80 archived pages, Dala averaged 0.962 F1, Readability 0.960 and Trafilatura 0.946. See docs/comparison.md for sampling and scores.

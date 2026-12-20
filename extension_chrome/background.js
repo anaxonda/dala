@@ -170,8 +170,13 @@ async function resolveContextLinkTitle(tab, target) {
 }
 
 async function handleContextMenuClick(info, tab) {
+    const extension = globalThis.dalaExtension;
     if (info.menuItemId === "add-selected-to-queue") {
         const tabs = await browser.tabs.query({currentWindow: true, highlighted: true});
+        if (extension && !await extension.serverAvailable()) {
+            const urls = tabs.map(tab => contextMenuTarget({}, tab)?.url).filter(Boolean);
+            return extension.openSources("add", urls, true);
+        }
         for (const selected of tabs) {
             const target = contextMenuTarget({}, selected);
             if (target) await addToQueue(target.url, target.title);
@@ -181,6 +186,9 @@ async function handleContextMenuClick(info, tab) {
     const target = contextMenuTarget(info, tab);
     if (!target) return;
     if (info.menuItemId === "add-to-queue") {
+        if (extension && !await extension.serverAvailable()) {
+            return extension.openSources("add", [target.url]);
+        }
         await addToQueue(target.url, await resolveContextLinkTitle(tab, target));
     } else if (info.menuItemId === "download-page") {
         // A link may target a different document; never attach the current
@@ -243,7 +251,8 @@ if (browser.commands && browser.commands.onCommand) {
             } catch (e) { /* fallback */ }
             downloadFromShortcut(tab.url, html, tab.id);
         } else if (command === "add-to-queue") {
-            await addToQueue(tab.url, tab.title);
+            const queuePage = globalThis.dalaExtension?.queuePage || addToQueue;
+            await queuePage(tab.url, tab.title);
             showNativeToast(tab.id, "Added to Dala queue");
         }
     });
@@ -368,8 +377,14 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         processDownloadWithAssets(message.payload, message.isBundle);
         return true; 
     } else if (message.action === "init_download") {
-        preparePayloadFromBackground(message.urls, message.title, message.isBundle)
-            .then(async payload => {
+        const extension = globalThis.dalaExtension;
+        Promise.resolve()
+            .then(async () => {
+                if (extension && !await extension.serverAvailable()) {
+                    await extension.openSources("download", message.urls, message.isBundle);
+                    return;
+                }
+                const payload = await preparePayloadFromBackground(message.urls, message.title, message.isBundle);
                 await clearSavedDateOptions();
                 return processDownloadWithAssets(payload, message.isBundle);
             })
@@ -408,8 +423,12 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             lastShortcutTabId = sender.tab.id;
         }
         const target = message.url;
+        const queuePage = globalThis.dalaExtension?.queuePage || addToQueue;
         if (target && target.startsWith("http")) {
-            addToQueue(target, sender?.tab?.title || "").then(() => sendResponse({added: true}));
+            queuePage(target, sender?.tab?.title || "").then(
+                () => sendResponse({added: true}),
+                error => sendResponse({added: false, error: error.message})
+            );
         } else {
             sendResponse({added: false});
         }
@@ -878,6 +897,10 @@ async function collectBrowserContextForDownload(url, tabId, html, is_forum, incl
 
 async function downloadFromShortcut(url, html, tabId = null) {
     if (!url || !url.startsWith("http")) return;
+    const extension = globalThis.dalaExtension;
+    if (extension && !await extension.serverAvailable()) {
+        return extension.openSources("download", [url], false, html ? {url, html} : null);
+    }
     const optsRes = await browser.storage.local.get("savedOptions");
     const opts = optsRes.savedOptions || {};
     const page_spec = parsePageSpecInput(opts.pages);
@@ -969,6 +992,10 @@ function parsePageSpecInput(spec) {
 
 async function downloadSingleFromContext(url, tabId = null) {
     if (!url || !url.startsWith("http")) return;
+    const extension = globalThis.dalaExtension;
+    if (extension && !await extension.serverAvailable()) {
+        return extension.openSources("download", [url]);
+    }
     const optsRes = await browser.storage.local.get("savedOptions");
     const opts = optsRes.savedOptions || {};
     const page_spec = parsePageSpecInput(opts.pages);
