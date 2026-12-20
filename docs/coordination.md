@@ -1,3 +1,11 @@
+## 2026-12-20 · Owner review ready, merge on hold
+
+[Decision and remaining gaps](parity-report.md) · [33 groups](parity-files.md) · [Local index](../parity-out/index.html) · [Verified Pages deployment](https://github.com/anaxonda/dala/actions/runs/50685198175)
+
+The five paths produced 129 EPUBs from 165 attempts. All 232 local Markdown links, 129 file hashes and archive checks passed. Of 126 actual pairs, 34 had comparable reading content, six read better and 86 were graded worse. The other 72 pair pages identify unavailable downloads. The 72 MB ignored folder includes the spend ledger. Keep it in place. The extension reached 98.71% median word retention across 19 available core pairs against the master popup. Missing pictures, restricted captures, navigation and metadata still block parity. The latest translation group used standard OpenRouter routing for gpt-6-luna. All five English/Spanish files contain the article without the donation dialog. The conservative spend estimate across rounds is under $0.085.
+
+Python passed 478 tests. The deployed web build passed type checking and 69 tests. No tag or master merge. The bundle pin below is the last web change. Later commits only add the comparison tooling, tests and reports.
+
 ## 2026-12-20 · epub-tools pin and live reruns
 
 The shell can vendor **bfd90e3fde63c2ea880c958a5dbf59edfacf1acc**. Both [bundle files](bundle-api.md) on Pages match the local build exactly. Keep them together. No tag or master merge.

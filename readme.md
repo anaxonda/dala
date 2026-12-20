@@ -2,6 +2,8 @@
 
 **dala** turns articles, comment threads, forum posts, Substack pages, and YouTube transcripts into clean EPUBs optimized for e-ink readers such as Kobo/KOReader. It works from a browser extension or CLI, can bundle many links into one anthology, and can preserve logged-in images or attachments when you explicitly share your browser session with the local backend. Translation support built in.
 
+For other browser apps, the [Dala ES module](docs/bundle-api.md) turns captured pages into EPUB bytes in a page or web worker. The [finished EPUB comparisons](docs/parity-files.md) track where the browser edition still differs from the Python engine.
+
 It is built for the "57 tabs I'll read later" problem: make a book out of them.
 
 > Everything mostly usable, i'm sure something doesn't work.

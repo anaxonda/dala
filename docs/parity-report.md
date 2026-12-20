@@ -1,6 +1,52 @@
 # Should the browser engine merge?
 
-**Recommendation on December 20, 2026 — hold the merge.** The Python compatibility checks and the recorded browser cases pass. On 20 live pages the extension retained **97.9%** of Python text at the median and the standalone bookmarklet **97.6%**. Both fall short of the proposed 98% threshold. The largest practical loss is illustrations on Wikipedia. The standalone site also cannot always include a linked article even when it can retrieve the discussion.
+**Hold the merge.** On the core 20 live URLs the standalone extension produced 19 books. The bookmarklet produced 18 and paste produced seven. The extension cleared the 98% median text gate on the books available for comparison, but lost illustrations and sometimes disagreed on chapters and metadata. The site still needs another way to read many publishers. Keep the existing server and CLI available.
+
+[Review all 33 groups](parity-files.md) · [Open the local books and diffs](../parity-out/index.html) · [Popup feature checklist](parity-features.md) · [Shell API](bundle-api.md)
+
+## Finished files for the decision
+
+On December 20 the five paths made **129 actual EPUBs from 165 attempts**. They yielded 126 pairs with both files and 72 comparisons with at least one unavailable download. Among the 126 finished pairs the review rules flag **86 worse, 34 comparable and six better**. The 72 remaining comparisons measure availability only. Each row in the index has six links, one for each combination of an old and new path. A missing download links to its failure report. The 33 groups cover 24 default URLs including the owner's HN link, Medium, Reddit and YouTube, four representative option changes, and five translation runs on one short article. Options were sampled, not crossed with every URL.
+
+The baseline is master a975bc4, using its unpacked Chrome popup with the Python server saving the completed EPUB and a separate CLI run. The new popup uses an unreachable server. Headless Chromium opens it as a tab, supplies the real publisher tab as its current tab and clicks Download Page. The bookmark test executes the live install link on the publisher document. Paste clicks Download on Pages. Each path contacts the live site independently. Starts are staggered by 0.8 seconds in a group. Publisher responses, login state, capture timing and generated dates can differ.
+
+These are rolling results. The initial downloads used de2f2e9. Changed cases were rerun on 98be21f for media and dates, 3208c4c for inaccessible content and bfd90e3 for the donation dialog. The local run records give exact revisions, UTC times, sizes and failures. Run the complete matrix again against a single candidate before approval. None of the acceptance gates can be waived by a pair of failed downloads.
+
+### Core 20, default options
+
+| Browser path | Reference | Finished pairs out of 20 | Median word retention in pairs | Unmatched reference pictures across pairs |
+| --- | --- | ---: | ---: | ---: |
+| Extension | Master popup | 19 | 98.71% | 36 |
+| Extension | Master CLI | 18 | 99.30% | 30 |
+| Bookmarklet | Master popup | 18 | 97.61% | 44 |
+| Bookmarklet | Master CLI | 17 | 98.66% | 45 |
+| Paste | Master popup | 7 | 98.47% | 22 |
+| Paste | Master CLI | 7 | 98.76% | 22 |
+
+Word retention counts baseline word occurrences found anywhere in the finished chapters, including headers. A high score can hide extra text, duplication or reordering. Use the highlighted chapter views for those. The matched-file denominator matters most for paste. Image comparison pairs exact bytes and then visually similar rasters. A crop can count as missing. Extra pictures never cancel a missing one. The index’s “same” verdict covers comparable reading content. Unique IDs, timestamps, ZIP paths, inline versus separate CSS and different internal filenames still appear in the diff. These are neutral if targets resolve. Creator, source, language, byline, title and publication date differences remain a failed metadata gate. No byte parity claim for the TS engine.
+
+### Reading findings and remaining work
+
+| Cases | Judgment and explanation |
+| --- | --- |
+| 01–03 news | Mixed. The Guardian retains three images but loses some wording. The CLI failed there. Ars retains seven of eight pictures and about 91% of the words. The missing portrait and end matter need editorial review. On NASA, balanced PNG compression cut the extension file from over 8 MB to 441,567 bytes and the bookmarklet to 490,953 against 517,377 in the popup. All seven master pictures matched. |
+| 04–08 blogs | Dan Luu’s full title and opening beat the truncated CLI. Publisher isolation prevents the bookmark transfer, but paste works. Simon Willison’s bookmark picture differs. The extension keeps the baseline illustration and adds four. The Jake Archibald social image and several Cloudflare assets still differ. Check figures separately from social cards before adding them back. Julia Evans retains three images. |
+| 09–10 Substack | Worse image agreement. One page drops avatars and a preview, the other retains ten of eleven images. Review article images separately from comment avatars. |
+| 11, 16, 24 | Medium’s CLI got the article. The popup saved a challenge. Reddit failed on both references. YouTube’s two Python files contain the transcript. The extension now rejects a challenge, empty discussion or player controls with specific advice. The bookmark hand-offs timed out and paste could not read these pages. A clear failure still misses the YouTube and Medium content. Verify again with a loaded transcript and reachable threads. |
+| 12–13 Wikipedia | Worse. History of books has 22 images against the popup’s 27. Apollo 11 has 40 against 54 with 15 unmatched. Retention is about 94% and 88%. Menu and reference text account for some differences. Review skipped figures and end sections before accepting the rest. |
+| 14–15, 23 HN | The extension gets more media on 14. All three paths preserve 15. On [the owner’s link](../parity-out/23-default/master-extension.html) the extension keeps Article, nested HN Comments, three pictures and 99.98% of popup words. The CLI omits the HN suffix from the title. [Paste](../parity-out/23-default/master-paste.html) and the bookmark on HN keep comments with an explicit linked-article notice, about 89% of words and no article images. Open the publisher page and use the bookmark there, or use the extension. |
+| 17 forum, 22 WordPress | More discussion but different navigation and media. The forum grows from 155 popup words to 1,247 in the extension and 792 by bookmark, with Thread and Page entries. WordPress rises from 412 to over 2,700 words. Some comment text differs, and the bookmark captures one image against eleven in the extension. A higher word count alone cannot establish parity. |
+| 18–21 magazines | Quanta adds pictures but misses the original preview. Aeon and The New Yorker each lose a baseline image in the extension. The New Yorker bookmark retains only 16.7% and no images, consistent with a partial rendered article. Smithsonian’s popup title is a challenge string but the chapter is complete. No new path got it. Retry after the publisher displays the full story. |
+| 06 and 23 options | No-images removes all three pictures. Grayscale converts all three PNGs that remained in color on master. Paste cannot fetch that blog. Comments-only on the owner’s HN link works on all five paths. Without comments, the extension retains the article. Both site paths produce a 54-word explanation when the article is blocked. This remains worse than master. |
+| 25–29 OpenRouter | Rows 25 and 27 required strict parameter support and master got HTTP 404. Row 26 got both master books and paste, but the two capture paths failed. Standard routing with the same price ceilings produced five real English/Spanish books on gpt-6-luna in both 28 and 29. The first run included a long donation dialog. After the fix the extension’s article begins after 372 characters instead of 8,021 and the bookmarklet’s after 304 instead of 7,906. The article and Spanish translation are present in all five files. Master keeps the Geography logo SVG and language navigation that the final browser files omit. Wording varies. |
+
+OpenRouter billed $0.010001 in reported usage for the file runs. Counting every unreported attempt at its full reservation and adding the earlier translation test keeps the estimate under $0.085. The runner limits price and output tokens, omits identifying provider headers on the master requests and keeps a persistent ledger. No calls to the free Google Translate endpoint were made.
+
+The latest suite passed 478 Python tests. The Pages build passed type checking and 69 web tests. The final bundle passed recorded EPUB and print checks in both headless Chromium contexts and passed the portable shell and worker media checks. The [coordination log](coordination.md) records the serving commit and SHA-256 digests.
+
+## Earlier replay evidence
+
+The following sections describe the earlier controlled comparison, including the four-word metric. Use it for diagnosing extraction and checking existing Python behavior. The live finished files above take priority for the merge.
 
 [Open the sample comparisons](parity-samples/README.md) · [Inspect each live URL](parity-live.md) · [Check the extension feature list](parity-features.md)
 
