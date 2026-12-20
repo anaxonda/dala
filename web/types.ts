@@ -12,6 +12,8 @@ export interface Article {
   html: string // sanitized fragment
   author?: string
   language?: string
+  publicationDate?: string
+  siteName?: string
   tocTitle?: string
   discussionLayout?: "nested" | "siblings"
   discussionHeading?: string

@@ -18,7 +18,8 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   const parser = new DOMParser()
   const pkg = parser.parseFromString(opf, "application/xml")
   const items = Array.from(pkg.querySelectorAll("manifest > item"))
-  const manifest = new Map(items.map(item => [item.id, item.getAttribute("href") ?? ""]))
+  const manifest = new Map(items.filter(item => !item.getAttribute("properties")?.split(/\s+/).includes("nav"))
+    .map(item => [item.id, item.getAttribute("href") ?? ""]))
   const imageTypes = new Map(items.filter(item =>
     /^image\/(?:jpeg|png|gif|webp|svg\+xml)$/.test(item.getAttribute("media-type") ?? ""))
     .map(item => [item.getAttribute("href")!, item.getAttribute("media-type")!]))

@@ -44,6 +44,19 @@ function readNavigation(list: Element): NavEntry[] {
   })
 }
 
+function readNcx(container: Element): NavEntry[] {
+  return Array.from(container.children).filter(node => node.localName === "navPoint").map(point => {
+    const label = Array.from(point.children).find(node => node.localName === "navLabel")!
+    const content = Array.from(point.children).find(node => node.localName === "content")!
+    const children = readNcx(point)
+    return {
+      title: label.querySelector("text")?.textContent ?? "",
+      href: content.getAttribute("src")!,
+      ...(children.length ? { children } : {}),
+    }
+  })
+}
+
 function flatNavigation(nodes: NavEntry[]): NavEntry[] {
   return nodes.flatMap(node => [node, ...flatNavigation(node.children ?? [])])
 }
@@ -135,15 +148,33 @@ for (const name of fixtureNames) {
     }
 
     const manifest = Array.from(pkg.querySelectorAll("manifest > item"))
-    const chapterFiles = Array.from(pkg.querySelectorAll("spine > itemref"), ref => {
+    const spineItems = Array.from(pkg.querySelectorAll("spine > itemref"), ref => {
       const item = manifest.find(candidate => candidate.id === ref.getAttribute("idref"))
-      return item!.getAttribute("href")!
+      assert.ok(item, `Missing manifest entry for ${ref.getAttribute("idref")}`)
+      return item
     })
+    assert.equal(spineItems[0].getAttribute("properties"), "nav")
+    const chapterFiles = spineItems.slice(1).map(item => item.getAttribute("href")!)
     const chapters = await Promise.all(chapterFiles.map(file => archive.file(file)!.async("string")))
     const images = manifest.filter(item => item.getAttribute("media-type")?.startsWith("image/"))
-    const navigation = parse(await archive.file("nav.xhtml")!.async("string"))
+    const navigation = parse(await archive.file(spineItems[0].getAttribute("href")!)!.async("string"))
     const toc = readNavigation(navigation.querySelector("nav > ol")!)
+    const ncxId = pkg.querySelector("spine")?.getAttribute("toc")
+    const ncxItem = manifest.find(item => item.id === ncxId)
+    assert.ok(ncxItem)
+    assert.equal(ncxItem.getAttribute("media-type"), "application/x-dtbncx+xml")
+    const ncxSource = await archive.file(ncxItem.getAttribute("href")!)!.async("string")
+    const ncx = compare.parseFromString(ncxSource, "application/xml")
+    assert.equal(ncx.querySelector("parsererror"), null)
+    assert.equal(ncx.documentElement.namespaceURI, "http://www.daisy.org/z3986/2005/ncx/")
+    assert.equal(ncx.querySelector('meta[name="dtb:uid"]')?.getAttribute("content"),
+      pkg.getElementById(pkg.documentElement.getAttribute("unique-identifier")!)?.textContent)
+    assert.deepEqual(readNcx(ncx.querySelector("navMap")!), toc)
     const tocEntries = flatNavigation(toc)
+    assert.deepEqual(
+      Array.from(ncx.getElementsByTagName("navPoint"), node => node.getAttribute("playOrder")),
+      tocEntries.map((_, index) => String(index + 1)),
+    )
     const expected = content(python.chapters.map(chapter => chapter.body_html), fixture.url)
     const actual = content(chapters, fixture.url)
     const matchingTokens = tokenOverlap(expected.tokens, actual.tokens)
@@ -300,4 +331,22 @@ test("preserves EPUB popup translation roles and renders translation layout styl
   const reader = parse(await createReaderHtml(bytes))
   const footnote = reader.querySelector("a.fnref")?.getAttribute("href")
   assert.match(footnote ? reader.getElementById(footnote.slice(1))?.textContent ?? "" : "", /Willkommen/)
+})
+
+test("ordinary chapters include the publisher, author, publication day and save time", async () => {
+  const page = {
+    url: "https://example.org/news",
+    html: `<title>Sunday paper</title><meta property="og:site_name" content="Arts &amp; Ideas">
+      <meta name="author" content="Jo Reader">
+      <meta property="article:published_time" content="2021-06-12T10:11:12Z">
+      <article><p>These are the stories in the Sunday edition.</p></article>`,
+  }
+  const article = await extract(page)
+  const {bytes} = await makeBook(article.title, [{article, page}])
+  const zip = await JSZip.loadAsync(bytes)
+  const header = parse(await zip.file("c0.xhtml")!.async("string")).querySelector(".post-meta")!
+  assert.equal(header.querySelector("a")?.getAttribute("href"), page.url)
+  assert.match(header.textContent!, /Arts & Ideas/)
+  assert.match(header.textContent!, /Author: Jo Reader \| Date: 2021-06-12/)
+  assert.match(header.textContent!, /Saved: .* UTC/)
 })

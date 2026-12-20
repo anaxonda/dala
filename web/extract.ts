@@ -3,7 +3,7 @@ import { extractForum, isForum, type ForumOptions } from "./drivers/forum.ts"
 import { extractGeneric, sanitizeArticle } from "./drivers/generic.ts"
 import { extractHn } from "./drivers/hn.ts"
 import { extractReddit, isRedditHost } from "./drivers/reddit.ts"
-import { hostMatches, parseHtml, readResponse, webUrl } from "./drivers/shared.ts"
+import { hostMatches, meta, parseHtml, readResponse, webUrl } from "./drivers/shared.ts"
 import type { Extracted } from "./drivers/shared.ts"
 import { extractSubstack, isSubstack } from "./drivers/substack.ts"
 import { extractWordPress, isWordPress } from "./drivers/wordpress.ts"
@@ -69,14 +69,18 @@ async function extractSource(
     }
   }
   const language = sourceLanguage(document)
-  if (article?.html) return { ...article, url: capture.url, language, html: sanitizeArticle(article.html, source.href) }
+  const published = meta(document, "article:published_time") ?? meta(document, "datePublished")
+    ?? meta(document, "date") ?? document?.querySelector("time[itemprop=datePublished], article header time[datetime]")?.getAttribute("datetime")
+  const publicationDate = published?.match(/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/i)?.[1]
+  const siteName = meta(document, "og:site_name")
+  if (article?.html) return { ...article, url: capture.url, language, publicationDate, siteName, html: sanitizeArticle(article.html, source.href) }
   if (forum) throw new Error(`No forum posts found on the selected pages for ${source.href}`)
   if (document) {
     article = extractGeneric(document, source.href)
     const author = editorialAuthor(document) ?? readableAuthor(article.author)
     const personalName = author ? undefined : personalSiteName(document)
     return {
-      ...article, url: capture.url, language,
+      ...article, url: capture.url, language, publicationDate, siteName,
       title: personalName ?? article.title, author: author ?? personalName,
     }
   }

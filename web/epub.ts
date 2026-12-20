@@ -35,9 +35,47 @@ function tocHtml(entries: TocEntry[]): string {
     `<li><a href="${xml(href)}">${xml(title)}</a>${children?.length ? tocHtml(children) : ''}</li>`).join('')}</ol>`
 }
 
-function hnMetadata(article: Article, savedAt: string): string {
+function tocNcx(title: string, identifier: string, entries: TocEntry[]): string {
+  let playOrder = 0
+  let depth = 0
+  function navPoints(nodes: TocEntry[], level: number): string {
+    return nodes.map(({title, href, children}) => {
+      const order = ++playOrder
+      depth = Math.max(depth, level)
+      const nested = children?.length ? navPoints(children, level + 1) : ''
+      return `<navPoint id="nav-${order}" playOrder="${order}">
+        <navLabel><text>${xml(title)}</text></navLabel><content src="${xml(href)}"/>${nested}
+      </navPoint>`
+    }).join('')
+  }
+  const navMap = navPoints(entries, 1)
+  return `<?xml version="1.0" encoding="UTF-8"?>
+    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+      <head>
+        <meta name="dtb:uid" content="${xml(identifier)}"/>
+        <meta name="dtb:depth" content="${depth}"/>
+        <meta name="dtb:totalPageCount" content="0"/>
+        <meta name="dtb:maxPageNumber" content="0"/>
+      </head>
+      <docTitle><text>${xml(title)}</text></docTitle>
+      <navMap>${navMap}</navMap>
+    </ncx>`
+}
+
+function articleMetadata(article: Article, savedAt: string): string {
   const hn = webUrl(article.url, article.url)
-  if (hn?.hostname !== 'news.ycombinator.com' || !/^\/item\/?$/.test(hn.pathname)) return ''
+  if (!hn) return ''
+  const saved = `<p class="dala-saved-meta"><strong>Saved:</strong> ${savedAt.slice(0,16).replace('T',' ')} UTC</p>`
+  if (hn.hostname !== 'news.ycombinator.com' || !/^\/item\/?$/.test(hn.pathname)) {
+    const details = [
+      article.author && `<strong>Author:</strong> ${xml(article.author)}`,
+      article.publicationDate && `<strong>Date:</strong> ${xml(article.publicationDate)}`,
+    ].filter(Boolean).join(' | ')
+    return `<div class="post-meta">
+      <p><strong>Source:</strong> <a href="${xml(hn.href)}">${xml(article.siteName || hn.hostname)}</a></p>
+      ${details ? '<p>'+details+'</p>' : ''}${saved}
+    </div><hr/>`
+  }
   const link = webUrl(article.linkedArticle?.url ?? article.missingLinkedArticle, article.url)
   const source = link ?? hn
   const linkedAuthor = article.linkedArticle?.author
@@ -46,7 +84,7 @@ function hnMetadata(article: Article, savedAt: string): string {
     ${link ? `<p><strong>HN Source:</strong> <a href="${xml(hn.href)}">${xml(article.title)}</a></p>` : ''}
     ${linkedAuthor ? `<p><strong>By:</strong> ${xml(linkedAuthor)}</p>` : ''}
     ${article.author ? `<p><strong>Submitted by:</strong> ${xml(article.author)}</p>` : ''}
-    <p class="dala-saved-meta"><strong>Saved:</strong> ${savedAt.slice(0,16).replace('T',' ')} UTC</p>
+    ${saved}
   </div><hr/>`
 }
 
@@ -67,7 +105,8 @@ export async function makeBook(
   zip.file('mimetype','application/epub+zip',{compression:'STORE'})
   zip.file('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
   let manifest = '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>'
-  let spine = '', missing = 0
+  manifest += '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+  let spine = '<itemref idref="nav"/>', missing = 0
   const toc: TocEntry[] = []
   const assets = new Map<string,string>()
   const missingByChapter: number[] = []
@@ -154,7 +193,7 @@ export async function makeBook(
         heading:section.classList.contains('hn-comments') ? article.discussionHeading : undefined,
       })
     }
-    const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:hnMetadata(article,savedAt)}
+    const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:articleMetadata(article,savedAt)}
     const chapterFilesByAnchor = new Map<string, string>()
     for (const chapter of [main, ...discussions]) {
       for (const element of chapter.body.querySelectorAll('[id]')) {
@@ -185,6 +224,8 @@ export async function makeBook(
     missing += chapterMissing
   }
   zip.file('nav.xhtml',xhtml(title,`<nav epub:type="toc"><h1>Contents</h1>${tocHtml(toc)}</nav>`,bookLanguage))
+  const identifier = `urn:uuid:${crypto.randomUUID()}`
+  zip.file('toc.ncx',tocNcx(title,identifier,toc))
   const creators = [...new Set(chapters.map(c=>c.article.author || 'Webpage'))]
   const sources = new Set<string>()
   for (const { article } of chapters) {
@@ -195,13 +236,13 @@ export async function makeBook(
   }
   zip.file('book.opf',`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
     <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-      <dc:identifier id="uid">urn:uuid:${crypto.randomUUID()}</dc:identifier>
+      <dc:identifier id="uid">${identifier}</dc:identifier>
       <dc:title>${xml(title)}</dc:title><dc:language>${xml(bookLanguage)}</dc:language>
       ${creators.map(name=>'<dc:creator>'+xml(name)+'</dc:creator>').join('')}
       ${Array.from(sources,source=>'<dc:source>'+xml(source)+'</dc:source>').join('')}
       <dc:date>${savedAt}</dc:date>
       <meta name="dala:saved_at" content="${savedAt}"/>
       <meta property="dcterms:modified">${savedAt.slice(0,19)}Z</meta>
-    </metadata><manifest>${manifest}</manifest><spine>${spine}</spine></package>`)
+    </metadata><manifest>${manifest}</manifest><spine toc="ncx">${spine}</spine></package>`)
   return {bytes: await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}), missing, missingByChapter}
 }
