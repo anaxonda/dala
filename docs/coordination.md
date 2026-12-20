@@ -1,3 +1,12 @@
+## 2026-12-20 · Round 3 verification and decision
+
+**Hold the merge.** The [decision report](parity-report.md) lists the remaining text, illustration and metadata gaps. The [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50678933031) served all five files byte-for-byte as built. Master is unchanged.
+
+- All 472 Python tests passed. Seven CLI and seven ASGI books matched master a975bc4 after normalization.
+- Type checking and 63 web tests passed. Both browser paths matched all seven recorded books in strict replay.
+- Chromium, Firefox and WebKit passed at two widths each. Both unpacked extensions, the bookmarklet policy checks, job controls and all three package integrity checks passed. No live Google translation requests were made this round.
+- Retained five [sample sets](parity-samples/README.md) and the owner's three HN comparison books under `/tmp/dala-browser-scratch/{samples,hn-master}`. Removed temporary captures, builds and test environments. Free space after cleanup was 11 GB on /home and 5.4 GB on /tmp.
+
 ## 2026-12-20 · Round 3 feature checklist
 
 | Owner request | Status | Evidence or limit |

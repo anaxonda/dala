@@ -10,7 +10,7 @@ It is built for the "57 tabs I'll read later" problem: make a book out of them.
 
 ## Browser edition preview
 
-This branch can make EPUBs on your device. The Python tools remain available for PDF output, advanced options and comparison. The older release screenshots and server setup instructions below describe the Python workflow.
+This branch makes EPUBs on your device. You can also print a book or save it as a PDF in the print dialog. See the [merge assessment](docs/parity-report.md) for measured differences from Python. The older release screenshots and server setup instructions below describe the Python workflow.
 
 ### Install the preview extension
 
@@ -23,19 +23,19 @@ npm ci --prefix web
 
 Load **web/build/extension-chromium** unpacked in Chrome, Edge or Brave. For a temporary Firefox install, open `about:debugging`, choose **This Firefox**, then load **web/build/extension-firefox/manifest.json**. The local XPI is unsigned. Firefox for Android needs a compatible installation method and has not been tested on a phone.
 
-Choose **Download page** to use the configured Python server when reachable or the browser engine when offline from the server. **Add page to queue** and **Open Dala** use the browser library. Paste links into the queue to fetch them with browser permissions. Signed-in pages work best when already open. Captures over 1.5 million characters can require a fresh request. The legacy server tools use their own queue. Keep the server on loopback unless you trust and control the network and server.
+Use **Current Page** for one tab or **Queue** for a book of selected tabs and pasted links. The popup uses the configured Python server when available. Without it, follow progress in the Dala tab. **Reading queue & books** opens the browser library. Signed-in pages work best when already open. A large page may need a fresh request if its cleaned capture exceeds 1.5 million characters. The popup queue and the reading queue are separate. Keep the server on loopback unless you trust and control the network and server.
 
 ### Bookmarklet and library
 
 Open [Dala on GitHub Pages](https://anaxonda.github.io/dala/) or serve **web/build/site/** over HTTPS. Each installation generates its own **Add to Dala** bookmark. On a computer drag it to your bookmarks bar. On a phone use the instructions on the page. Run the bookmark on an article. It hands the page to the extension when installed. Otherwise, it opens a Dala tab and saves the page and accessible images locally. Some sites block bookmarklets, pop-ups, or cross-origin images. A browser extension can usually capture more.
 
-On touch devices the bookmarklet collects images, accessible thread pages and Reddit data before switching tabs. If the browser blocks the new tab, tap **Open Dala to add this page**. The receiver shows the queue count and normally closes after a second. With storage disabled, leave the receiver open. If you installed an older bookmarklet, replace it once to get these capture changes.
+On touch devices the bookmarklet collects images, accessible thread pages and Reddit data before switching tabs. If the browser blocks the new tab, tap **Open Dala to add this page**. The receiver shows the queue count and normally closes after a second. With storage disabled, leave the receiver open. The small bookmark loads current capture code from the site each time. Older bookmarks still work with their original capture logic. Switching to the loader once enables automatic updates. Some publishers block external scripts. In that case Dala sends a page snapshot without first collecting images or following links.
 
 Dala checks lazy and responsive sources, preserves figure captions and can capture visible CSS background images, inline diagrams and gallery slides already in the page. Scroll through dynamic galleries first so the browser loads their content. The queue shows missing images after bookmarklet capture or extension conversion. Each EPUB chapter gives its own count and keeps available alternative text. Images that never appear in the captured page cannot be counted.
 
-Without the extension, pasted links become a checklist. Open each link and use the bookmarklet. Dala can fetch Hacker News items and Wikipedia articles directly when their APIs permit it. Choose **Download EPUB** to bundle the queue. **My books** lets you read an EPUB, download all books as a ZIP or open the ZIP on another device. Queues and libraries are local to each browser and origin. Disable storage in Settings to keep new items in memory. Keep that tab open.
+Paste links and choose **Download EPUB**. You can use **Add links** first to review the queue. The site can fetch some links directly, including Hacker News and Wikipedia. For **Needs capture**, open the link and use **Add to Dala**, or use the extension. If Hacker News works but its linked article is blocked, the book includes comments and explains how to save the article.
 
-Translation sends article text to the chosen provider. Google uses the free gtx endpoint. For OpenRouter or OpenAI enter your own model and key. A local OpenAI-compatible service needs to allow requests from the page. Keys stay in the current tab. Provider availability and browser cross-origin rules can affect translation.
+**Options** includes print size, images, comments, feed dates, forum pages, summaries and translation. Translation sends text to the chosen provider. Site keys stay in the tab. The extension can use keys saved in its settings. Optional translation caching is separate from saving books. **My books** lets you read an EPUB, download the library or open it on another device. Turn off **Save my queue and books in this browser** to keep new items only in the open tab.
 
 ### Verify the browser edition
 
@@ -45,12 +45,14 @@ cd web
 npm run check
 npm test
 npm run browsers
+node bookmarklet-csp.mjs
+node job-controls.mjs
 cd ..
 ./package_extensions.sh
 uv run python web/extension/test_e2e.py
 ```
 
-The site tests use Chromium, Playwright Firefox and WebKit at 390 and 1280 pixels. They serve fixtures on loopback ports 8797 and 8798. On Linux the default Chromium executable is /usr/bin/chromium. The extension tests also need desktop Firefox. Run `npm run build` inside web to rebuild the static files alone. See the [extraction comparison](docs/comparison.md), [real-page EPUB comparison](docs/parity.md), [image tests](docs/images.md) and [live translation checks](docs/translation-check.md).
+The site tests use Chromium, Playwright Firefox and WebKit at 390 and 1280 pixels. They serve fixtures on loopback ports chosen at startup. On Linux the default Chromium executable is /usr/bin/chromium. The extension tests also need desktop Firefox. Run `npm run build` inside web to rebuild the static files alone. See the [extraction comparison](docs/comparison.md), [real-page EPUB comparison](docs/parity.md), [image tests](docs/images.md) and [live translation checks](docs/translation-check.md).
 
 ## Screenshots
 

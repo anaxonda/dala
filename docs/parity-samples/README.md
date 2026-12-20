@@ -26,6 +26,7 @@ The extension fetched the full article. The pasted link on the standalone site r
 Run from the repository root with Chromium at `/usr/bin/chromium`, Python development and browser dependencies, and Node.js 22.18 or later. Use a fresh output directory. The final step installs MuPDF temporarily for the comparison renders. You can open the earlier steps’ EPUBs without MuPDF.
 
 ```sh
+mkdir -p /tmp/dala-browser-scratch
 work=$(mktemp -d /tmp/dala-browser-scratch/parity.XXXXXX)
 npm ci --prefix web
 npm --prefix web run build
