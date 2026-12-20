@@ -1,7 +1,7 @@
 import createDOMPurify from "dompurify"
 import type { Capture, Fetcher } from "./types.ts"
 
-// The bookmarklet serializes this function. Keep its dependencies inside the function.
+// Both capture paths call this on a clone, before changing the article DOM.
 export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNode): void {
   function imageUrl(value: string | null | undefined): string | undefined {
     value = value?.trim()
@@ -39,7 +39,9 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
   const liveNodes = new Map<Element, Element>()
   if (liveRoot) {
     const originals = liveRoot.querySelectorAll("*")
-    for (const [index, node] of Array.from(root.querySelectorAll("*")).entries()) {
+    const copies = root.querySelectorAll("*")
+    for (let index = 0; index < copies.length; index++) {
+      const node = copies[index]
       if (originals[index]) liveNodes.set(node, originals[index])
     }
   }
@@ -118,12 +120,13 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
     if (picture) picture.replaceWith(img)
   }
 
-  for (const node of root.querySelectorAll(
-    "[style], article, article *, main, main *, [role='main'], [role='main'] *, figure, figure *, [role='img']",
-  )) {
-    if (node.closest("nav, footer, form, button, svg, [role='toolbar'], .crayon-tools, .crayon-button-icon") || node.matches("img, script, style")) continue
-    const header = node.closest("header")
-    if (header && !header.closest("main, article, [role='main']")) continue
+  // Parsed snapshots cannot have computed styles. On a live page, avoid
+  // walking every paragraph's ancestors until we know it has a background.
+  const backgrounds = liveRoot
+    ? "[style], article, article *, main, main *, [role='main'], [role='main'] *, figure, figure *, [role='img']"
+    : "[style]"
+  for (const node of root.querySelectorAll(backgrounds)) {
+    if (node.matches("img, script, style")) continue
     const live = liveNodes.get(node)
     if (!live && !node.hasAttribute("style")) continue
     const inline = (node as HTMLElement).style?.backgroundImage
@@ -131,6 +134,9 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
     const declaration = node.getAttribute("style")?.match(/(?:^|;)\s*background(?:-image)?\s*:\s*((?:url\([^)]+\)|[^;])+)/i)?.[1]
     const background = inline || (computed && computed !== "none" && computed) || declaration
     if (!background || !background.includes("url(")) continue
+    if (node.closest("nav, footer, form, button, svg, [role='toolbar'], .crayon-tools, .crayon-button-icon")) continue
+    const header = node.closest("header")
+    if (header && !header.closest("main, article, [role='main']")) continue
     const images = new Set(Array.from(node.querySelectorAll("img[src]"), image => image.getAttribute("src")))
     const added = doc.createDocumentFragment()
     for (const match of background.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)/gi)) {
@@ -183,6 +189,16 @@ function sanitizeSvg(bytes: Uint8Array): Uint8Array | undefined {
   return new TextEncoder().encode(new window.XMLSerializer().serializeToString(svg))
 }
 
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
+  // Uint8Array.from(string, ...) materializes an array of individual characters.
+  // Fill a single typed buffer on browsers without the native decoder.
+  if ("fromBase64" in Uint8Array && typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(value)
+  const binary = atob(value)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
 export async function imageData(src: string, page: Capture, fetcher?: Fetcher) {
   const data = page.images?.[src] ?? src
   let bytes: Uint8Array<ArrayBuffer>
@@ -192,7 +208,7 @@ export async function imageData(src: string, page: Capture, fetcher?: Fetcher) {
     type = inline[1].toLowerCase()
     if (!supported.test(type)) return
     bytes = inline[2]
-      ? Uint8Array.from(atob(inline[3]), character => character.charCodeAt(0))
+      ? decodeBase64(inline[3])
       : new TextEncoder().encode(decodeURIComponent(inline[3]))
   } else {
     if (!fetcher || !/^https?:\/\//i.test(src)) return

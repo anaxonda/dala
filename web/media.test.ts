@@ -145,3 +145,12 @@ test("does not turn a photo's sharing controls and site logo into illustrations"
   assert.equal(doc.images.length,2)
   assert.equal(doc.images[1].alt,"Diagram")
 })
+
+test("base64 photos preserve arbitrary binary bytes during EPUB assembly", async () => {
+  const binary = Array.from({length:256}, (_,i)=>String.fromCharCode(i)).join("").repeat(256)
+  const page = {url,images:{[url]:"data:image/jpeg;base64,"+btoa(binary)}}
+  const article = {url,title:"Photo",html:'<img src="'+url+'">'}
+  const book = await makeBook("Photo", [{article,page}])
+  const zip = await JSZip.loadAsync(book.bytes)
+  assert.deepEqual(await zip.file("img0.jpeg")!.async("uint8array"), new Uint8Array(Buffer.from(binary,"latin1")))
+})
