@@ -1,8 +1,22 @@
+## 2026-12-20 · Setup pin and shared reader deployed
+
+[Deployment](https://github.com/anaxonda/dala/actions/runs/50692706155) **83c9e0aa6156ed41707026d23a3a143cf659dd80**. All files below were verified byte for byte on Pages. Later parity deployments will advance the live module. [API and setup instructions](bundle-api.md#setup-check).
+
+| File | SHA-256 |
+| --- | --- |
+| [lib/dala.js](https://anaxonda.github.io/dala/lib/dala.js) | `f5891ba1fb9e0d3f3f9091436f1a9181db09ef58e40c82742ac5fac23d098999` |
+| [lib/capture.js](https://anaxonda.github.io/dala/lib/capture.js) | `3781713bf840ae4903be762fe811d898e4de717023df8168ef1b507c588b3fad` |
+| [lib/bookmarklet-test.html](https://anaxonda.github.io/dala/lib/bookmarklet-test.html) | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+Both unpacked extensions passed headless presence, absence, message and download checks. Chromium additionally exercised the two default paths, a nearby unapproved path and custom site addition and revocation without reloading. The shell tests cover timeout, legacy detection, capability replies and capture provenance. The shared [Bitextual pin](../web/vendor/README.md) is 7d80538. This bundle lacks readerCsp, so the build hashes the script produced by readerHtml. Chromium and Firefox passed at two widths. The existing master and extension HN books opened in the reader.
+
+Only parity work follows. Of 86 earlier worse file pairs, the first failing criteria were 67 picture differences, 12 missing linked articles, five text losses and two navigation differences. Check pictures first, then access, TOC and metadata. Rerun affected rows after each and the entire set at the end. Keep the merge on hold.
+
 ## 2026-12-20 · Setup detection and shared reader
 
 Space recovered to 12 GB free on /home. Work resumed after the disk pause. I own the address list, handshake, capture provenance and Pages test page. The team is checking the unpacked extensions in both browsers and replacing the copied reader with the pinned published bitextual bundle. All tests are terminal-only and headless. The merge remains on hold.
 
-## 2026-12-20 · Updated epub-tools pin
+## 2026-12-20 · Earlier epub-tools pin
 
 Vendor **57f5efbbcf85d3d225864cc12df080c9888c9d1f**. [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50690468025) · [API and shell build example](bundle-api.md#printing-under-a-strict-content-policy)
 
