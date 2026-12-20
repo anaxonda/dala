@@ -5,12 +5,54 @@ import JSZip from "jszip"
 import { extract } from "./extract.ts"
 import { makeBook } from "./epub.ts"
 import { prepareMedia } from "./media.ts"
+import { renderPrintHtml } from "./output.ts"
 
 const url = "https://example.org/article"
 const { window } = new JSDOM("", { url })
-Object.assign(globalThis, { window, DOMParser: window.DOMParser, XMLSerializer: window.XMLSerializer })
+Object.assign(globalThis, {
+  window, document: window.document, DOMParser: window.DOMParser, XMLSerializer: window.XMLSerializer,
+})
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html")
 const paragraph = "The field team walks along the river every spring. They record the level and clarity of the water as well as the condition of the trail. These photographs and diagrams appear between passages of the survey report."
+
+test("No images skips fetching and preserves captions without omission warnings", async () => {
+  const article = {
+    url, title: "Survey",
+    html: '<figure><img src="/picture.jpg"><figcaption>Survey station.</figcaption></figure>',
+  }
+  let requests = 0
+  const { bytes, missing, missingByChapter } = await makeBook("Survey", [{ article, page: { url } }], async () => {
+    requests++
+    return new Response(null, { status: 404 })
+  }, undefined, { noImages: true })
+  const zip = await JSZip.loadAsync(bytes)
+  const chapter = parse(await zip.file("c0.xhtml")!.async("string"))
+  assert.equal(requests, 0)
+  assert.equal(missing, 0)
+  assert.deepEqual(missingByChapter, [0])
+  assert.equal(chapter.images.length, 0)
+  assert.equal(chapter.querySelector("figcaption")?.textContent, "Survey station.")
+})
+
+test("builds a print document with the selected paper size and embedded images", async () => {
+  const src = "https://example.org/diagram.svg"
+  const image = "data:image/svg+xml," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M0 0H20V20Z"/></svg>',
+  )
+  const page = { url, images: { [src]: image } }
+  const first = { url, title: "Survey", html: `<p id="start"><a href="#image">Diagram:</a></p><img id="image" src="${src}">` }
+  const second = { url, title: "Notes", html: '<p id="start">Another chapter</p>' }
+  const { bytes } = await makeBook("Survey", [{ article: first, page }, { article: second, page }])
+  for (const [size, rule] of [["letter", "letter"], ["a4", "A4"], ["ereader", "90mm 120mm"]] as const) {
+    const doc = parse(await renderPrintHtml(bytes, size))
+    assert.equal(doc.title, "Survey")
+    assert.ok(doc.querySelector("style")?.textContent?.includes(`@page { size:${rule}`))
+    assert.deepEqual(Array.from(doc.querySelectorAll(".print-chapter h1"), heading => heading.textContent), ["Survey", "Notes"])
+    assert.equal(doc.querySelector("#chapter-1-start a")?.getAttribute("href"), "#chapter-1-image")
+    assert.match(doc.querySelector("img")?.getAttribute("src") ?? "", /^data:image\/svg\+xml;base64,/)
+    assert.ok(doc.getElementById("chapter-2-start"))
+  }
+})
 
 test("extracts lazy and responsive pictures, offscreen gallery slides, backgrounds and inline SVG", async () => {
   const article = await extract({ url, html: `<title>Field survey</title><article>

@@ -31,7 +31,7 @@ test("replays the captured Hacker News story and its nested discussion", async (
   const doc = parse(article.html)
   assert.match(doc.body.textContent ?? "", /Ruling and legibility matter more than weight/)
   assert.match(doc.querySelector(".comments ol ol")?.textContent ?? "", /I will test this on the next survey/)
-  assert.equal(doc.querySelector(".comments ol ol a")?.getAttribute("href"), "https://example.org/survey")
+  assert.equal(doc.querySelector(".comments ol ol .comment-body a")?.getAttribute("href"), "https://example.org/survey")
 })
 
 test("reads Hacker News through Algolia and extracts an external linked article", async () => {
@@ -224,4 +224,29 @@ test("keeps the full Discourse discussion instead of selecting a linked preview"
   })
   assert.equal(parse(article.html).querySelectorAll(".forum-post").length, 2)
   assert.match(article.html, /First[\s\S]*Original post[\s\S]*Reply/)
+})
+
+test("preserves classic WordPress comments when a reply list follows its parent", async () => {
+  const article = await extract({
+    url: "https://example.org/wordpress",
+    html: `<title>Classic WordPress</title><meta name="generator" content="WordPress.com">
+      <article class="entry-content"><p>The post.</p></article>
+      <ol class="commentlist">
+        <li class="comment"><cite class="comment-author">Fern</cite>
+          <div class="contenttext"><p>The first comment.</p></div>
+        </li>
+        <ul class="children"><li class="comment"><cite class="comment-author">Ivy</cite>
+          <div class="contenttext"><p>A nested reply.</p></div>
+        </li></ul>
+        <li class="comment"><cite class="comment-author">Oak</cite>
+          <div class="contenttext"><p>The second comment.</p></div>
+        </li>
+      </ol>`,
+  })
+  const doc = parse(article.html)
+  const comments = Array.from(doc.querySelectorAll(".comments > ol > li"))
+  assert.equal(comments.length, 2)
+  assert.match(comments[0].textContent ?? "", /Fern.*The first comment/s)
+  assert.match(comments[0].querySelector("ol li")?.textContent ?? "", /Ivy.*A nested reply/s)
+  assert.match(comments[1].textContent ?? "", /Oak.*The second comment/s)
 })

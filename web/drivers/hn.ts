@@ -10,6 +10,8 @@ interface Item {
   url?: string
   by?: string
   author?: string
+  time?: number
+  created_at_i?: number
   text?: string
   kids?: number[]
   children?: Item[]
@@ -21,6 +23,7 @@ interface HnComment {
   id: string
   author: string
   html: string
+  time?: number
   replies: HnComment[]
 }
 
@@ -109,6 +112,7 @@ export async function extractHn(
       id: knownId !== undefined || Number.isSafeInteger(item.id) ? `c_${knownId ?? item.id}` : `c_local_${++generated}`,
       author: item.author || item.by || "Anonymous",
       html: item.text,
+      time: item.time ?? item.created_at_i,
       replies,
     }]
   }
@@ -117,13 +121,15 @@ export async function extractHn(
   const target = external && external.hostname !== "news.ycombinator.com" ? external.href : undefined
   const article = target ? await linked(target) : undefined
   const html = target ? article?.html || missingArticleHtml(target) : story.text || ""
+  const discussion = await comments(story, -1)
+  discussion.sort((a, b) => (a.time ?? 0) - (b.time ?? 0))
   return {
     title: story.title,
     author: story.author || story.by || "Hacker News",
     tocTitle: "Article",
     discussionLayout: "nested",
     discussionHeading: "Comments",
-    html: html + renderDiscussion(await comments(story, -1)),
+    html: html + renderDiscussion(discussion),
     linkedArticle: target ? { url: target, title: article?.title, author: article?.author } : undefined,
     missingLinkedArticle: article ? undefined : target,
   }
@@ -148,7 +154,8 @@ function capturedComments(rows: Element[]): HnComment[] {
       row.querySelector(".ind img")?.getAttribute("width") ?? 0)
     while (parents.length && parents.at(-1)!.indent >= indent) parents.pop()
     const node = { id, author: plainText(row.querySelector(".hnuser")) || "Anonymous", html: body.innerHTML, replies: [] }
-    ;(parents.at(-1)?.node.replies ?? roots).push(node)
+    const siblings = parents.at(-1)?.node.replies ?? roots
+    siblings.push(node)
     parents.push({ indent, node })
   }
   return roots

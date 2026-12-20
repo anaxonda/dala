@@ -10,21 +10,28 @@ export function isWordPress(document: Document): boolean {
 
 function parseComments(list: Element, depth = 0): Comment[] {
   if (depth >= 40) return []
-  return Array.from(list.querySelectorAll(":scope > li.comment, :scope > li.pingback")).map(li => {
-    const author = li.querySelector(".comment-author .fn, .comment-author cite")
-    const content = li.querySelector(".comment-content, .comment-body > p")
-    const children = li.querySelector("ol.children, ul.children")
-    return {
-      author: author?.closest("li") === li ? plainText(author) : undefined,
-      html: content?.closest("li") === li ? content.outerHTML : undefined,
-      replies: children ? parseComments(children, depth + 1) : [],
+  const comments: Comment[] = []
+  for (const entry of list.children) {
+    if (entry.matches("ol.children, ul.children")) {
+      comments.at(-1)?.replies?.push(...parseComments(entry, depth + 1))
+      continue
     }
-  })
+    if (!entry.matches("li.comment, li.pingback")) continue
+    const author = entry.querySelector(".comment-author .fn, .comment-author cite, cite.comment-author")
+    const content = entry.querySelector(".comment-content, .comment-body > p, .contenttext")
+    const children = entry.querySelector("ol.children, ul.children")
+    comments.push({
+      author: author?.closest("li") === entry ? plainText(author) : undefined,
+      html: content?.closest("li") === entry ? content.outerHTML : undefined,
+      replies: children ? parseComments(children, depth + 1) : [],
+    })
+  }
+  return comments
 }
 
 export function extractWordPress(document: Document, url: string): Extracted {
   const title = articleTitle(document)
-  const author = meta(document, "author") || plainText(document.querySelector(".byline .author, .author.vcard"))
+  const author = meta(document, "author") || meta(document, "parsely-author") || plainText(document.querySelector(".byline .author, .author.vcard"))
   const list = document.querySelector(commentList)
   const discussion = list ? commentsHtml(parseComments(list)) : ""
   const body = document.querySelector(".entry-content, .post-content, .post-entry, .article-content, article, .hentry")

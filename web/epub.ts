@@ -1,12 +1,25 @@
 import JSZip from 'jszip'
 import createDOMPurify from 'dompurify'
-import { imageData } from './media.ts'
+import { webUrl } from './drivers/shared.ts'
+import { imageData, optimizeImage, type ImageOptions } from './media.ts'
 import type { Article, Capture, Fetcher } from './types.ts'
 
 const xml = (s: string) => s.replace(/[&<>"]/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]!))
 const xhtml = (title: string, body: string) =>
-  `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${xml(title)}</title><style>img{max-width:100%;height:auto}pre{white-space:pre-wrap}</style></head><body>${body}</body></html>`
+  `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${xml(title)}</title><style>
+  img{max-width:100%;height:auto}pre{white-space:pre-wrap}
+  .post-meta,.missing-article{border:1px solid #aaa;padding:.5em 1em}
+  .post-meta p,.missing-article p{margin:.4em 0}
+  .hn-comments ol{list-style:none;padding-left:1em}
+  .hn-comments>ol{padding-left:0}.hn-comments li{margin:.75em 0}
+  .hn-comments ol ol{border-left:1px solid #aaa}
+  .hn-comments ol ol ol ol ol ol ol{padding-left:.25em}
+  .comment-header{border-bottom:1px solid #aaa;padding:.25em 0}
+  .nav-bar{white-space:nowrap;margin-left:.5em}
+  .nav-btn{display:inline-block;min-width:1.4em;text-align:center}
+  .nav-btn.ghost{visibility:hidden}
+  </style></head><body>${body}</body></html>`
 
 interface TocEntry {
   title: string
@@ -19,7 +32,33 @@ function tocHtml(entries: TocEntry[]): string {
     `<li><a href="${xml(href)}">${xml(title)}</a>${children?.length ? tocHtml(children) : ''}</li>`).join('')}</ol>`
 }
 
-export async function makeBook(title: string, chapters: {article: Article, page: Capture}[], fetcher?: Fetcher, lang?: string) {
+function hnMetadata(article: Article, savedAt: string): string {
+  const hn = webUrl(article.url, article.url)
+  if (hn?.hostname !== 'news.ycombinator.com' || !/^\/item\/?$/.test(hn.pathname)) return ''
+  const link = webUrl(article.linkedArticle?.url ?? article.missingLinkedArticle, article.url)
+  const source = link ?? hn
+  const linkedAuthor = article.linkedArticle?.author
+  return `<div class="post-meta">
+    <p><strong>Source:</strong> <a href="${xml(source.href)}">${xml(source.hostname)}</a></p>
+    ${link ? `<p><strong>HN Source:</strong> <a href="${xml(hn.href)}">${xml(article.title)}</a></p>` : ''}
+    ${linkedAuthor ? `<p><strong>By:</strong> ${xml(linkedAuthor)}</p>` : ''}
+    ${article.author ? `<p><strong>Submitted by:</strong> ${xml(article.author)}</p>` : ''}
+    <p class="dala-saved-meta"><strong>Saved:</strong> ${savedAt.slice(0,16).replace('T',' ')} UTC</p>
+  </div><hr/>`
+}
+
+interface ChapterContent {
+  id: string
+  title: string
+  body: ParentNode
+  heading?: string
+  metadata?: string
+}
+
+export async function makeBook(
+  title: string, chapters: {article: Article, page: Capture}[], fetcher?: Fetcher, lang?: string,
+  images: ImageOptions = {},
+) {
   if (!chapters.length) throw Error('Choose a page first.')
   const zip = new JSZip()
   zip.file('mimetype','application/epub+zip',{compression:'STORE'})
@@ -30,8 +69,9 @@ export async function makeBook(title: string, chapters: {article: Article, page:
   const assets = new Map<string,string>()
   const missingByChapter: number[] = []
   const purifier = createDOMPurify(window)
+  const savedAt = new Date().toISOString()
   async function writeChapter(
-    id: string, chapterTitle: string, body: ParentNode, article: Article, page: Capture,
+    { id, title, body, heading = title, metadata = '' }: ChapterContent, article: Article, page: Capture,
     chapterFilesByAnchor: Map<string, string>,
   ): Promise<number> {
     let chapterMissing = 0
@@ -45,6 +85,10 @@ export async function makeBook(title: string, chapters: {article: Article, page:
       }
     }
     for (const img of body.querySelectorAll('img')) {
+      if (images.noImages) {
+        img.remove()
+        continue
+      }
       let path: string|undefined
       const candidates = [img.getAttribute('src'), img.getAttribute('data-dala-image-fallback')]
       img.removeAttribute('data-dala-image-fallback')
@@ -54,8 +98,9 @@ export async function makeBook(title: string, chapters: {article: Article, page:
           const src = new URL(raw,page.url).href
           path = assets.get(src)
           if (path) break
-          const image = await imageData(src,page,fetcher)
-          if (!image?.bytes.length) continue
+          const original = await imageData(src,page,fetcher)
+          if (!original?.bytes.length) continue
+          const image = await optimizeImage(original,images)
           const id = 'img'+assets.size
           path = id+'.'+image.extension
           // Recompressing a large JPEG or PNG stalls the browser on photo essays.
@@ -72,7 +117,7 @@ export async function makeBook(title: string, chapters: {article: Article, page:
       ? `<p>${chapterMissing} ${chapterMissing === 1 ? 'image was' : 'images were'} left out of this chapter because ${chapterMissing === 1 ? 'it could' : 'they could'} not be saved.</p>`
       : ''
     const content = new XMLSerializer().serializeToString(body)
-    zip.file(id+'.xhtml',xhtml(chapterTitle,`<h1>${xml(chapterTitle)}</h1>${content}${notice}<p><a href="${xml(article.url)}">Source</a></p>`))
+    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}<p><a href="${xml(article.url)}">Source</a></p>`))
     manifest += `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`
     spine += `<itemref idref="${id}"/>`
     return chapterMissing
@@ -87,7 +132,7 @@ export async function makeBook(title: string, chapters: {article: Article, page:
     })
     if (!fragment) throw Error("Could not sanitize article")
     const id = 'c'+i
-    const discussions = []
+    const discussions: ChapterContent[] = []
     for (const section of Array.from(fragment.children)) {
       if (!section.matches('section.comments')) continue
       const heading = section.firstElementChild
@@ -97,10 +142,14 @@ export async function makeBook(title: string, chapters: {article: Article, page:
       if (!article.discussionLayout && !/^(Comments|(?:HN|Reddit|Substack) Comments)$/.test(title)) continue
       heading.remove()
       section.remove()
-      discussions.push({id:`${id}-discussion-${discussions.length+1}`,title,body:section})
+      discussions.push({
+        id:`${id}-discussion-${discussions.length+1}`,title,body:section,
+        heading:section.classList.contains('hn-comments') ? article.discussionHeading : undefined,
+      })
     }
+    const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:hnMetadata(article,savedAt)}
     const chapterFilesByAnchor = new Map<string, string>()
-    for (const chapter of [{id,body:fragment}, ...discussions]) {
+    for (const chapter of [main, ...discussions]) {
       for (const element of chapter.body.querySelectorAll('[id]')) {
         if (!chapterFilesByAnchor.has(element.id)) chapterFilesByAnchor.set(element.id, chapter.id+'.xhtml')
       }
@@ -108,7 +157,7 @@ export async function makeBook(title: string, chapters: {article: Article, page:
     let chapterMissing = 0
     let articleEntry: TocEntry | undefined
     if (!discussions.length || fragment.textContent?.trim() || fragment.children.length) {
-      chapterMissing += await writeChapter(id,article.title,fragment,article,page,chapterFilesByAnchor)
+      chapterMissing += await writeChapter(main,article,page,chapterFilesByAnchor)
       articleEntry = {
         title: chapters.length > 1 ? article.title : article.tocTitle ?? article.title,
         href: id+'.xhtml',
@@ -119,7 +168,7 @@ export async function makeBook(title: string, chapters: {article: Article, page:
       toc.push(articleEntry)
     }
     for (const discussion of discussions) {
-      chapterMissing += await writeChapter(discussion.id,discussion.title,discussion.body,article,page,chapterFilesByAnchor)
+      chapterMissing += await writeChapter(discussion,article,page,chapterFilesByAnchor)
       const entry = {title:discussion.title,href:discussion.id+'.xhtml'}
       if (articleEntry && (chapters.length > 1 || article.discussionLayout !== 'siblings')) {
         (articleEntry.children ??= []).push(entry)
@@ -130,6 +179,13 @@ export async function makeBook(title: string, chapters: {article: Article, page:
   }
   zip.file('nav.xhtml',xhtml(title,`<nav epub:type="toc"><h1>Contents</h1>${tocHtml(toc)}</nav>`))
   const creators = [...new Set(chapters.map(c=>c.article.author || 'Webpage'))]
+  const sources = new Set<string>()
+  for (const { article } of chapters) {
+    for (const value of [article.url, article.linkedArticle?.url ?? article.missingLinkedArticle]) {
+      const source = webUrl(value,article.url)
+      if (source) sources.add(source.href)
+    }
+  }
   const languages = [...new Set(chapters.map(c=>c.article.language || 'en'))]
   const bookLanguage = lang && lang !== 'und' ? lang : languages.length === 1 ? languages[0] : 'mul'
   zip.file('book.opf',`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
@@ -137,7 +193,10 @@ export async function makeBook(title: string, chapters: {article: Article, page:
       <dc:identifier id="uid">urn:uuid:${crypto.randomUUID()}</dc:identifier>
       <dc:title>${xml(title)}</dc:title><dc:language>${xml(bookLanguage)}</dc:language>
       ${creators.map(name=>'<dc:creator>'+xml(name)+'</dc:creator>').join('')}
-      <meta property="dcterms:modified">${new Date().toISOString().slice(0,19)}Z</meta>
+      ${Array.from(sources,source=>'<dc:source>'+xml(source)+'</dc:source>').join('')}
+      <dc:date>${savedAt}</dc:date>
+      <meta name="dala:saved_at" content="${savedAt}"/>
+      <meta property="dcterms:modified">${savedAt.slice(0,19)}Z</meta>
     </metadata><manifest>${manifest}</manifest><spine>${spine}</spine></package>`)
   return {bytes: await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}), missing, missingByChapter}
 }

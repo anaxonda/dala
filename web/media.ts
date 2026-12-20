@@ -1,6 +1,18 @@
 import createDOMPurify from "dompurify"
 import type { Capture, Fetcher } from "./types.ts"
 
+export interface ImageOptions {
+  imagePreset?: "compact" | "balanced" | "full"
+  noImages?: boolean
+  grayscale?: boolean
+}
+
+interface ImageAsset {
+  type: string
+  bytes: Uint8Array<ArrayBuffer>
+  extension: string
+}
+
 // Both capture paths call this on a clone, before changing the article DOM.
 export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNode): void {
   function imageUrl(value: string | null | undefined): string | undefined {
@@ -165,7 +177,7 @@ function detectImageType(bytes: Uint8Array): string | undefined {
   if (/^\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) return "image/svg+xml"
 }
 
-function sanitizeSvg(bytes: Uint8Array): Uint8Array | undefined {
+function sanitizeSvg(bytes: Uint8Array): Uint8Array<ArrayBuffer> | undefined {
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml")
   if (doc.documentElement.localName !== "svg" || doc.querySelector("parsererror")) return
   const clean = createDOMPurify(window).sanitize(doc.documentElement, {
@@ -199,7 +211,7 @@ function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
-export async function imageData(src: string, page: Capture, fetcher?: Fetcher) {
+export async function imageData(src: string, page: Capture, fetcher?: Fetcher): Promise<ImageAsset | undefined> {
   const data = page.images?.[src] ?? src
   let bytes: Uint8Array<ArrayBuffer>
   let type: string | undefined
@@ -241,4 +253,76 @@ export async function imageData(src: string, page: Capture, fetcher?: Fetcher) {
     return
   }
   if (bytes.length) return { type, bytes, extension: type.slice(6) }
+}
+
+async function rasterize(
+  asset: ImageAsset, limit: number, type: string, quality: number, grayscale = false, force = false,
+): Promise<ImageAsset> {
+  const source = new Blob([asset.bytes], { type: asset.type })
+  let bitmap: ImageBitmap | undefined
+  let objectUrl: string | undefined
+  try {
+    let image: CanvasImageSource
+    let width: number
+    let height: number
+    if (asset.type === "image/svg+xml") {
+      objectUrl = URL.createObjectURL(source)
+      const img = new Image()
+      img.src = objectUrl
+      await img.decode()
+      image = img
+      width = img.naturalWidth
+      height = img.naturalHeight
+    } else {
+      bitmap = await createImageBitmap(source)
+      image = bitmap
+      width = bitmap.width
+      height = bitmap.height
+    }
+    const scale = Math.min(1, limit / Math.max(width, height))
+    if (!force && !grayscale && scale === 1 && type === asset.type) return asset
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.max(1, Math.round(width * scale))
+    canvas.height = Math.max(1, Math.round(height * scale))
+    const context = canvas.getContext("2d")
+    if (!context) return asset
+    if (type === "image/jpeg") {
+      context.fillStyle = "#fff"
+      context.fillRect(0, 0, canvas.width, canvas.height)
+    }
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    if (grayscale) {
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        const value = 0.2126 * pixels.data[i] + 0.7152 * pixels.data[i + 1] + 0.0722 * pixels.data[i + 2]
+        pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value
+      }
+      context.putImageData(pixels, 0, 0)
+    }
+    const output = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality))
+    if (!output?.size) return asset
+    if (!force && !grayscale && scale === 1 && output.size >= asset.bytes.length) return asset
+    return { type: output.type, extension: output.type.slice(6), bytes: new Uint8Array(await output.arrayBuffer()) }
+  } catch {
+    // An unsupported decoder or canvas limit should leave the source image usable.
+    return asset
+  } finally {
+    bitmap?.close()
+    if (objectUrl) URL.revokeObjectURL(objectUrl)
+  }
+}
+
+export async function optimizeImage(asset: ImageAsset, options: ImageOptions): Promise<ImageAsset> {
+  const { imagePreset, grayscale } = options
+  if ((!imagePreset || imagePreset === "full") && !grayscale) return asset
+  if (!grayscale && /^(?:image\/gif|image\/svg\+xml)$/.test(asset.type)) return asset
+  const compact = imagePreset === "compact"
+  const limit = compact ? 720 : imagePreset === "balanced" ? 1000 : 4096
+  const type = compact ? "image/webp" : /^(?:image\/jpeg|image\/webp)$/.test(asset.type) ? asset.type : "image/png"
+  return rasterize(asset, limit, type, compact ? 0.5 : 0.65, grayscale)
+}
+
+export async function imageForPrint(asset: ImageAsset): Promise<ImageAsset> {
+  if (/^(?:image\/jpeg|image\/gif|image\/svg\+xml)$/.test(asset.type)) return asset
+  return rasterize(asset, 4096, "image/jpeg", 0.82, false, true)
 }

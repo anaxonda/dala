@@ -212,3 +212,61 @@ test("bundles discussion chapters with their source and keeps image omissions sc
   const pkg = compare.parseFromString(await zip.file("book.opf")!.async("string"), "application/xml")
   assert.equal(pkg.getElementsByTagName("dc:language")[0].textContent, "mul")
 })
+
+test("keeps the linked HN article and comments in separate chapters whether the publisher can be reached", async () => {
+  const url = "https://news.ycombinator.com/item?id=50945257"
+  const target = "https://publisher.example/memorisation"
+  const page: Capture = {
+    url,
+    responses: {
+      "https://hn.algolia.com/api/v1/items/50945257": JSON.stringify({
+        title: "We Still Need to Memorise", author: "submitter", url: target, text: "Unrelated preview",
+        children: [
+          { id: 101, author: "fern", text: "Thread one", children: [
+            { id: 102, text: "First reply", children: [{ id: 103, text: "Nested reply" }] },
+            { id: 104, text: "Sibling reply" },
+          ] },
+          { id: 105, author: "reed", text: "Thread two" },
+        ],
+      }),
+    },
+  }
+  for (const available of [true, false]) {
+    const article = await extract(page, async source => {
+      assert.equal(source, target)
+      if (!available) throw new TypeError("Failed to fetch")
+      return new Response(
+        '<title>Publisher Title</title><meta name="author" content="Publisher Author">' +
+        "<article><p>Publisher content is readable here.</p></article>",
+      )
+    })
+    const { bytes } = await makeBook(article.title, [{ article, page }])
+    const zip = await JSZip.loadAsync(bytes)
+    const raw = async (file: string) => zip.file(file)!.async("string")
+    const nav = readNavigation(parse(await raw("nav.xhtml")).querySelector("nav > ol")!)
+    assert.deepEqual(navigationTitles(nav), [["Article", [["HN Comments", []]]]])
+    const main = parse(await raw(nav[0].href))
+    const discussion = parse(await raw(nav[0].children![0].href))
+    assert.equal(main.querySelector("h1")?.textContent, available ? "Publisher Title" : article.title)
+    assert.equal(discussion.querySelector("h1")?.textContent, "Comments")
+    assert.deepEqual(Array.from(main.querySelectorAll(".post-meta a"), a => a.getAttribute("href")), [target, url])
+    assert.match(main.querySelector(".post-meta")?.textContent ?? "", /Submitted by: submitter/)
+    assert.match(main.querySelector(".dala-saved-meta")?.textContent ?? "", /Saved: \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/)
+    assert.doesNotMatch(main.body.textContent ?? "", /Unrelated preview|Thread one/)
+    if (available) {
+      assert.match(main.body.textContent ?? "", /Publisher content is readable here/)
+      assert.match(main.querySelector(".post-meta")?.textContent ?? "", /By: Publisher Author/)
+    } else {
+      assert.match(main.querySelector(".missing-article")?.textContent ?? "", /couldn’t save.*use Add to Dala/s)
+      assert.equal(main.querySelector(".missing-article a")?.getAttribute("href"), target)
+    }
+    assert.deepEqual(Array.from(discussion.querySelectorAll("#c_102 > .comment a"), a => a.textContent), ["↑", "→", "⏭"])
+    assert.deepEqual(Array.from(discussion.querySelectorAll("#c_103 > .comment a"), a => a.getAttribute("href")), ["#c_102", "#c_101", "#c_105"])
+    for (const anchor of discussion.querySelectorAll(".nav-btn[href]")) {
+      assert.ok(discussion.getElementById(anchor.getAttribute("href")!.slice(1)))
+    }
+    const metadata = compare.parseFromString(await raw("book.opf"), "application/xml")
+    assert.deepEqual(Array.from(metadata.getElementsByTagName("dc:source"), source => source.textContent), [url, target])
+    assert.ok(Number.isFinite(Date.parse(metadata.getElementsByTagName("dc:date")[0].textContent!)))
+  }
+})
