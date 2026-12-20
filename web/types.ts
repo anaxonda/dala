@@ -1,6 +1,7 @@
 export interface Capture {
   url: string
   html?: string
+  missing?: number // unavailable images at capture or last conversion
   responses?: Record<string, string>
   images?: Record<string, string> // absolute URL to data URI
 }

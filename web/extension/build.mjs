@@ -1,5 +1,6 @@
 import {cp, mkdir, readFile, rm, writeFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
+import {build} from "esbuild";
 
 const web = new URL("../", import.meta.url);
 const shared = new URL("./", import.meta.url);
@@ -7,7 +8,7 @@ const chrome = new URL("../extension_chrome/", web);
 const firefox = new URL("../firefox_extension/", web);
 const site = new URL("build/site/", web);
 
-const sharedFiles = ["content.js", "launch.html", "launch.js", "launch.css"];
+const sharedFiles = ["launch.html", "launch.js", "launch.css"];
 const commonLegacyFiles = [
     "chrome-shim.js", "icon.png", "keyboard-shortcut.js", "options.html", "options.js",
     "popup.css", "popup.html", "popup.js", "queue-ui.js", "shared-forum.js"
@@ -22,6 +23,11 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
     await Promise.all([
         ...sharedFiles.map(file => cp(new URL(file, shared), new URL(file, output))),
         ...commonLegacyFiles.map(file => cp(new URL(file, chrome), new URL(file, output))),
+        build({
+            entryPoints: [fileURLToPath(new URL("content.js", shared))],
+            outfile: fileURLToPath(new URL("content.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
         cp(new URL("background.js", source), new URL("background.js", output)),
         cp(site, new URL("app/", output), {recursive: true}),
         cp(new URL("background.js", shared), new URL("engine-bridge.js", output))

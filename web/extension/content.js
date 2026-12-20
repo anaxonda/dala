@@ -1,10 +1,14 @@
+import {prepareMedia} from "../media.ts";
+
 (() => {
-    if (document.documentElement.dataset.dala === "1") return;
     document.documentElement.dataset.dala = "1";
     let adding = false;
 
     function capturePage() {
-        const html = document.documentElement.outerHTML;
+        const root = document.documentElement;
+        const clone = root.cloneNode(true);
+        prepareMedia(clone, document.baseURI, root);
+        const html = clone.outerHTML;
         // Leave room for storage and message overhead. Longer pages can be
         // retrieved by the extension engine from their original URL.
         return {url: location.href, ...(html.length <= 1_500_000 && {html})};
@@ -15,7 +19,11 @@
     });
 
     window.addEventListener("message", async event => {
-        if (event.source !== window || event.data?.type !== "dala:add" || adding) return;
+        if (event.source !== window || event.origin !== location.origin || event.data?.type !== "dala:add") return;
+        if (adding) {
+            window.postMessage({type: "dala:added", ok: false, id: event.data.id}, location.origin);
+            return;
+        }
         adding = true;
         let ok = false;
         try {

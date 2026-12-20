@@ -27,3 +27,8 @@ li span,li a,.row input{flex:1;min-width:8rem;overflow-wrap:anywhere}
 dialog{width:100%;height:100%;max-height:100%;max-width:100%;border:0;padding:0}
 iframe{display:block;width:100%;height:calc(100% - 3.2rem);border:0}
 @media(max-width:480px){header,nav{gap:.6rem;font-size:.92rem}main{margin-top:2rem}.row>*{width:100%}}
+#install details{margin:.8rem 0}
+#install ol{padding-left:1.4rem}
+#install li{display:list-item;border:0;padding:.3rem 0}
+#install-status:empty{display:none}
+#bookmark{cursor:grab}

@@ -6,11 +6,22 @@ import JSZip from 'jszip'
 
 const serve=async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname
-  const asset=path==='/media/marker.png'?'marker.png':'page.html'
+  if(path==='/media/omitted.png' || path==='/media/variant.png'){
+    res.writeHead(404).end()
+    return
+  }
+  const asset=path.startsWith('/media/marker')?'marker.png':'page.html'
   const site=/^\/(index.html|app.js|reader.js|style.css)$/.test(path)
   const file=site?'build/site'+path:'../tests/fixtures/golden/generic/'+asset
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html')
-  res.end(await readFile(file))
+  const body=await readFile(file)
+  if(path==='/second') {
+    res.end(body.toString().replace('</article>', [
+      '<figure><img src="/media/omitted.png" alt="Missing illustration"></figure>',
+      '<figure><img src="/media/marker-alt.png" srcset="/media/variant.png 2x" alt="Fallback illustration"></figure>',
+      '<a rel="next" href="/next">Next</a></article>',
+    ].join('')))
+  } else res.end(body)
 }
 const server=createServer(serve), articles=createServer(serve)
 await new Promise(resolve=>articles.listen(8798,"127.0.0.1",resolve))
@@ -23,31 +34,83 @@ try {
     try {
       browser=await engine.launch(engine===chromium?{executablePath:process.env.CHROMIUM||'/usr/bin/chromium'}:{})
       for(const width of [1280,390]){
-        const context=await browser.newContext({viewport:{width,height:820}})
+        const touch=width===390
+        const context=await browser.newContext({viewport:{width,height:820},hasTouch:touch})
         context.setDefaultTimeout(10000)
         context.on('page',p=>p.on('pageerror',e=>console.error(e.message)))
+        // Record the receipt before the one-second timer closes the receiver.
+        // Polling a background tab with requestAnimationFrame can miss it on WebKit.
+        await context.addInitScript(()=>{
+          if(!location.search.includes('receive=')) return
+          new MutationObserver(()=>{
+            const message=document.querySelector('#status')?.textContent
+            if(message?.includes('Added ✓')) localStorage.setItem('test-receipt',JSON.stringify({
+              message,notice:document.querySelector('#queue li')?.textContent
+            }))
+          }).observe(document,{subtree:true,childList:true})
+        })
         const site=await context.newPage()
         await site.goto(origin+'/index.html')
         await site.waitForSelector('#bookmark[href]')
         const code=await site.locator('#bookmark').getAttribute('href')
+        console.log(engine.name(),width,'bookmarklet bytes',Buffer.byteLength(code))
+        assert.equal(await site.locator('#bookmark').getAttribute('draggable'),'true')
+        for(const details of ['iPhone and iPad · Safari','Android · Chrome']){
+          await site.getByText(details,{exact:true}).click()
+          await site.locator('details[open] ol').last().waitFor()
+          await site.getByText(details,{exact:true}).click()
+        }
+        await site.evaluate(()=>{
+          Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(Error('Denied'))}})
+        })
+        await site.click('#copy')
+        await site.locator('#bookmark-code').waitFor()
+        assert.equal(await site.locator('#bookmark-code').inputValue(),code)
+        assert.equal(await site.locator('#bookmark-code').evaluate(field=>field.selectionEnd-field.selectionStart),code.length)
+        assert.match(await site.locator('#install-status').innerText(),/Copy the selected code/)
         const page=await context.newPage()
+        await page.addInitScript(touch=>{
+          if(!touch) return
+          const media=window.matchMedia.bind(window)
+          window.matchMedia=query=>query==='(pointer: coarse)'?{matches:true}:media(query)
+          Object.defineProperty(navigator,'maxTouchPoints',{value:1})
+          Object.defineProperty(navigator,'userActivation',{value:{isActive:false}})
+        },touch)
+        const run=async()=>{
+          await page.evaluate(code=>{location.href=code},code)
+          if(touch) await page.getByRole('button',{name:'Open Dala to add this page'}).click()
+        }
         for(const name of ['second','first']){
           await page.goto('http://127.0.0.1:8798/'+name)
+          const loaded=[]
+          page.on('response',response=>loaded.push(new URL(response.url()).pathname))
           const popup=context.waitForEvent('page')
-          await page.evaluate(code=>{location.href=code},code)
+          await run()
           const receiver=await popup
-          await receiver.waitForEvent('close')
+          const closed=receiver.waitForEvent('close')
+          if(name==='second' && touch){
+            assert.ok(loaded.includes('/next'), 'same-site page collected before opening Dala')
+            assert.ok(loaded.includes('/media/marker.png'), 'lazy image collected before opening Dala')
+            assert.ok(loaded.includes('/media/marker-alt.png'), 'working fallback fetched before opening Dala')
+          }
+          await closed
+          const receipt=await site.evaluate(()=>JSON.parse(localStorage.getItem('test-receipt')))
+          assert.ok(receipt.message.includes(`Added ✓ (${name==='second'?1:2} in queue)`),receipt.message)
+          assert.match(receipt.notice,/1 image left out/)
         }
         await site.reload()
         await site.waitForSelector('#queue li:nth-child(2)')
         assert.match(await site.locator('#queue a').first().innerText(),/second/)
+        assert.match(await site.locator('#queue li').first().innerText(),/1 image left out/)
         assert.equal(await site.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
         await site.fill('#title','Streams & rivers')
         const downloaded=site.waitForEvent('download')
         await site.click('#download')
         const zip=await JSZip.loadAsync(await readFile(await (await downloaded).path()))
         assert.equal(await zip.file('mimetype').async('text'),'application/epub+zip')
-        assert.match(await zip.file('c1.xhtml').async('text'),/marker/i)
+        const chapters=(await Promise.all(zip.file(/^c\d+\.xhtml$/).map(entry=>entry.async('text')))).join('')
+        assert.match(chapters,/marker/i)
+        assert.match(chapters,/<img[^>]*alt="Fallback illustration"/)
         assert.ok(zip.file('img0.png'))
         await site.reload()
         await site.getByText('Read',{exact:true}).click()
@@ -60,6 +123,29 @@ try {
         await site.waitForSelector('#books li',{state:'detached'})
         await site.setInputFiles('#file',library)
         await site.waitForSelector('#books li')
+        await site.locator('#settings summary').click()
+        await site.uncheck('#persist')
+        await page.goto('http://127.0.0.1:8798/transient-one')
+        const transient=context.waitForEvent('page')
+        await run()
+        const receiver=await transient
+        await receiver.getByText('Added ✓ (1 in queue)',{exact:true}).waitFor()
+        // A second article in another origin must find the same named receiver.
+        await page.goto('http://localhost:8798/transient-two')
+        await run()
+        try {
+          await receiver.getByText('Added ✓ (2 in queue)',{exact:true}).waitFor()
+        } catch (error) {
+          const pages=await Promise.all(context.pages().map(async tab=>({
+            url:tab.url(),
+            state:await tab.evaluate(()=>({name:window.name,status:document.querySelector('#status')?.textContent})),
+          })))
+          console.error('Open pages after second handoff',pages)
+          throw error
+        }
+        const duplicate=context.pages().find(tab=>![page,site,receiver].includes(tab))
+        if(duplicate) await duplicate.waitForEvent('close')
+        assert.equal(context.pages().length,3)
         await context.close()
         console.log(engine.name(),width,'passed')
       }

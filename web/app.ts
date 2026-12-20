@@ -37,6 +37,9 @@ function action(label:string, fn:()=>Promise<void>) {
 function report(e:unknown) {
   status(e instanceof Error?e.message:String(e))
 }
+function omission(count:number) {
+  return count===1 ? '1 image left out' : count+' images left out'
+}
 function render() {
   $('queue').replaceChildren(...queue.map(page=>{
     const row=document.createElement('li')
@@ -45,9 +48,16 @@ function render() {
     link.target='_blank'
     link.rel='noopener noreferrer'
     link.textContent=(page.html||page.article?'✓ ':'Open and add · ')+page.url
-    row.append(link,action('Remove',async()=>{
+    row.append(link)
+    if(page.missing && page.missing>0){
+      const warning=document.createElement('small')
+      warning.textContent=omission(page.missing)+(extension?'. Try reloading the article.':'. Try adding this page with the extension.')
+      row.append(warning)
+    }
+    row.append(action('Remove',async()=>{
       await records('queue',page.url).catch(e=>{ if(persistent) throw e })
       queue=queue.filter(p=>p!==page)
+      if(persistent) channel?.postMessage('queue')
       render()
     }))
     return row
@@ -72,6 +82,17 @@ async function add(page:Queued) {
   if (!/^https?:\/\//i.test(page.url)) throw Error('Use an HTTP or HTTPS page.')
   const i=queue.findIndex(p=>p.url===page.url)
   if(i>=0 && !page.html && !page.article && (queue[i].html || queue[i].article)) return queue.length
+  if(!extension && page.html && page.images){
+    // Sidebars and tracking pixels can fail to load without affecting the book.
+    // Count only images in the article that the writer will receive.
+    const article=await extract(page)
+    const body=new DOMParser().parseFromString(article.html,'text/html')
+    const images=page.images
+    page.missing=Array.from(body.images).filter(img=>{
+      const sources=[img.getAttribute('src'),img.getAttribute('data-dala-image-fallback')]
+      return !sources.some(src=>src && (src.startsWith('data:') || Object.hasOwn(images,src)))
+    }).length
+  }
   page.added=queue[i]?.added ?? Date.now()
   if(persistent) await records('queue',page)
   if(i>=0) queue[i]=page
@@ -118,10 +139,18 @@ async function convert(pages:Queued[]) {
       chapters.push({article,page})
     }
     const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
-    const {bytes,missing}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
+    const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
     download(bytes,title+'.epub')
+    for(const [index,page] of pages.entries()){
+      const row=queue.find(q=>q.url===page.url && q.added===page.added)
+      const count=missingByChapter[index]
+      if(!row || (row.missing??0)===count) continue
+      row.missing=count
+      if(persistent) await records('queue',row)
+    }
+    if(persistent) channel?.postMessage('queue')
     await save(title,bytes)
-    status('EPUB ready.'+(missing?' '+missing+' images could not be fetched'+(extension?'.':' without the extension.'):''))
+    status('EPUB ready.'+(missing?' '+omission(missing)+'.':''))
   } finally { $('download').disabled=false }
 }
 
@@ -177,11 +206,29 @@ async function start(){
   if(!extension){
     const code=bookmarklet(new URL('index.html',location.href).href)
     $('bookmark').setAttribute('href',code)
-    $('copy').onclick=()=>navigator.clipboard.writeText(code).then(()=>status('Bookmarklet copied.')).catch(report)
+    $('bookmark-code').value=code
+    $('bookmark').onclick=e=>{
+      e.preventDefault()
+      $('install-status').textContent='Drag Add to Dala to the bookmarks bar, or copy the code below.'
+    }
+    $('copy').onclick=async()=>{
+      try{
+        await navigator.clipboard.writeText(code)
+        $('install-status').textContent='Bookmarklet copied. Paste it into the bookmark address.'
+      }catch{
+        const field=$('bookmark-code')
+        const details=document.getElementById('bookmark-code-details') as HTMLDetailsElement
+        details.open=true
+        field.focus()
+        field.select()
+        $('install-status').textContent='Copy the selected code and paste it into the bookmark address.'
+      }
+    }
     if(params.has('receive')) receive(add,status)
     return
   }
   $('install').hidden=true
+  $('install-link').hidden=true
   $('hint').textContent='Paste links or add pages from the Dala extension.'
   const key=params.get('capture')
   if(!key?.startsWith('dalaCapture:')) return

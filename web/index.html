@@ -9,7 +9,7 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><strong>◫ Dala</strong><nav><a href="#library">My books</a><a href="#settings">Settings</a></nav></header>
+<header><strong>◫ Dala</strong><nav><a href="#install" id="install-link">Install bookmarklet</a><a href="#library">My books</a><a href="#settings">Settings</a></nav></header>
 <main>
 <p class="kicker">WEB TO EPUB</p>
 <h1>Reading queue</h1>
@@ -44,10 +44,36 @@
 </section>
 <section id="install">
 <h2>Add pages from your browser</h2>
-<p>Drag <a id="bookmark">Add to Dala</a> to your bookmarks bar. Open an article and tap the bookmark to add it. The page and available images go to this site's queue on this device.</p>
-<details><summary>On iPhone or iPad</summary><p>Sync your Safari bookmarks with iCloud, or copy the code below. Bookmark this page, edit the bookmark, rename it Add to Dala and replace its address with the code. Run it from Safari’s bookmarks on an article.</p></details>
-<details><summary>On Android</summary><p>Sync desktop bookmarks or copy the code. Bookmark this page and edit its name to Add to Dala. Paste the code into the URL field. On an article, type Add to Dala in the address bar and select the bookmark suggestion.</p></details>
+<p>Run Add to Dala while viewing an article to send the page and available images to your reading queue.</p>
+<details open>
+<summary>Desktop</summary>
+<p>Show your browser’s bookmarks bar and drag this button onto it.</p>
+<a id="bookmark" draggable="true">Add to Dala</a>
+</details>
+<details>
+<summary>iPhone and iPad · Safari</summary>
+<ol>
+<li>Copy the bookmarklet below. In Safari, tap Share, then Add Bookmark. Name it Add to Dala and save it.</li>
+<li>Open Safari’s bookmarks, tap Edit, then tap Add to Dala. Replace its address with the copied code, including <code>javascript:</code>, and tap Done.</li>
+<li>Open an article, then choose Add to Dala from your bookmarks. Tap Open Dala if prompted.</li>
+</ol>
+<p>If you use iCloud for Safari bookmarks, you can also install it on your Mac and let it sync.</p>
+</details>
+<details>
+<summary>Android · Chrome</summary>
+<ol>
+<li>Copy the bookmarklet below. Tap Chrome’s menu and the star to bookmark this page.</li>
+<li>Tap Edit on the bookmark confirmation, or find the bookmark in Chrome’s Bookmarks menu and edit it there. Name it Add to Dala and replace its URL with the copied code, including <code>javascript:</code>.</li>
+<li>On an article, type Add to Dala in the address bar and choose the bookmark suggestion. Tap Open Dala if prompted.</li>
+</ol>
+<p>If you sync Chrome bookmarks, you can also install it on desktop and let it sync.</p>
+</details>
 <button id="copy" class="secondary">Copy bookmarklet</button>
+<p id="install-status" role="status"></p>
+<details id="bookmark-code-details">
+<summary>Show bookmarklet code</summary>
+<textarea id="bookmark-code" aria-label="Bookmarklet code" readonly rows="4"></textarea>
+</details>
 </section>
 </main>
 <dialog><button id="close">Close reader</button><iframe title="Book reader"></iframe></dialog>
