@@ -4,11 +4,40 @@
 
 **Keep the bookmarklet as a lightweight option. Hold the merge and defer the Worker.** Most pages yielded a useful book. Most did not match master under the existing file review rules. The most consequential losses were article text and pictures the page could already read. An image relay would address a much smaller part of the gap.
 
-## What reached the reader
+## Temporary Worker experiment · 20 December 2026
+
+**The relay recovered seven of the 40 missing reference images (17.5%).** Applying these five paired results to the original 21-page set would raise finished matches from 104/144 (72.2%) to **111/144 (77.1%)**. The gain was 4.9 percentage points. The relay delivered useful illustrations but left the major article losses unresolved. Keep it optional if revisited.
+
+[Open the five paired books and their master diffs](../parity-out/relay/index.html) · [Per-request timings](../parity-out/relay/timings.json)
+
+| Page | Image requests served | Median ms | Sequential total ms | Images in EPUB, direct → relay | Matched master images, direct → relay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [05 Simon Willison](../parity-out/relay/05-relay.html) | 5/5 | 312 | 1,827 | 0 → 5 | 0 → 1 of 1 |
+| [08 Cloudflare blog](../parity-out/relay/08-relay.html) | 6/6 | 188.5 | 1,211 | 0 → 3 | 0 → 3 of 5 |
+| [17 Julia forum](../parity-out/relay/17-relay.html) | 1/1 | 217 | 217 | 6 → 7 | 0 → 0 of 1 |
+| [20 The New Yorker](../parity-out/relay/20-relay.html) | 9/9 | 142 | 1,658 | 0 → 3 | 0 → 3 of 6 |
+| [22 WordPress](../parity-out/relay/22-relay.html) | 10/10 | 145.5 | 1,568 | 1 → 11 | 0 → 0 of 0 |
+| **Total** | **31/31** | **162** | **6,481** | **7 → 29** | **0 → 7 of 13** |
+
+**No tested image host blocked the Worker.** All 31 responses were HTTP 200 across six hosts, including the video thumbnail host on page 05. They contained 1,945,558 bytes. Median elapsed time was 162 ms, nearest-rank p95 was 418 ms and the range was 119–612 ms. Each timing runs from the browser fetch call through reading the body, including any preflight. This was one serial pass from one network with a mix of alternate sizes and primary images. It measures image requests only. A real fallback might add time waiting for the first attempt to fail.
+
+**Why seven matters.** The earlier estimate happened to predict the same total for a different reason. Only four of the seven pictures blocked in publisher context made it into the books, one chart and three New Yorker images. All three remaining cartoons were in the raw capture and downloadable by the Worker, but the shortened chapter did not request them. The other three matches were Cloudflare blog images readable on the publisher origin but missing from the inline transfer. Its two tiny inline placeholders remained unmatched. The Julia forum gained an avatar, while its reference picture still did not match. WordPress gained ten images where master had none. All five books lost their image omission notices. Those notices only cover pictures the extractor selected.
+
+**Scope and controls.** We selected all five books in the 21-page trial that reported image omissions. We made fresh headless Chromium captures on the live publishers with the local Dala bundle's bookmarklet and receiver. We built balanced EPUBs twice from each capture using the same engine and the same successful direct responses. The second pass supplied relay bytes only for failed image requests. We checked three additional cartoon URLs separately and did not inject them into the chapter. We excluded an HTML forum link. The comparison used the original saved master popup books. The other 16 rows were carried forward, so the 21-page figure is an extrapolation, not a simultaneous rerun. No article text passed through the Worker.
+
+### Resources and safeguards
+
+**Created and deleted one Worker, `dala-image-relay-test`, on the existing workers.dev subdomain.** The CLI deployed one version with previews, observability and Logpush off, no bindings and automatic provisioning disabled. The CLI deleted it after measurement. Two subsequent list calls returned zero matching Workers. No custom domain, DNS change, storage, paid feature or other account resource was created. The local deployment directory, per-image credentials and raw captures were removed. Only the local EPUB evidence, diffs and anonymous timings remain.
+
+* A trusted local harness checked each URL against an image attribute in the fresh capture and reviewed the public HTTPS hosts and paths. The Worker had a fixed list and no caller-supplied destination. Each request required a random per-image capability in a header. The Worker held only its digest, exact URL and a deadline ten minutes after collection. The source list was specific to this experiment.
+* CORS allowed only the Dala GitHub Pages origin and localhost. Requests required POST. The isolate accepted at most 40 attempts per minute and tracked used capabilities in memory. The Worker followed no redirects, forwarded no user headers, requested no storage and had no application logging. It accepted JPEG, PNG, GIF, WebP and AVIF only after MIME and signature checks and capped both declared and streamed bodies at 10 MiB. Local tests rejected unapproved origins, invalid and reused credentials, redirects, HTML, mislabeled data, excessive size and requests over the limit.
+* The test relied on a trusted list builder. A public browser could forge a capture. CORS cannot authenticate clients, and isolate-local counters and replay checks reset on restart or in another location. Image signatures do not guarantee safe decoding. Even anonymous requests reveal the requested images to the relay and the host. A public service would need stronger abuse controls, privacy review and hard cost limits as outlined below.
+
+## Original bookmarklet-only results
 
 * **Text.** 20 of 21 attempts produced a book. Those pairs retained 92.0% of master word occurrences, with 97.6% median retention. Including the unsuccessful page as zero gives 90.5%. Nine pages reached the 98% text threshold. Five finished pairs passed the combined text, picture and navigation checks. The other 15 finished pairs and the failed download were rated worse. None was rated better.
 * **Pictures.** Of 144 reference assets, the publisher could read **127 (88.2%)**. Ten were local to the page including two inline placeholders. 117 were cross-origin with readable responses. Seven cross-origin pictures could not be read. Ten were absent. The books actually matched **104 (72.2%)**. Counting the 129 images in the new books without matching identities would overstate retention.
-* **Relay estimate.** The seven blocked assets are one chart on Simon Willison’s blog and six images at The New Yorker. Even if all seven could be fetched anonymously and kept in the right place, a relay alone could raise final matches only to **111/144 (77.1%)**, a gain of 4.9 percentage points. It could raise page-level availability to 134/144 (93.1%). Both are optimistic ceilings. Only three image omissions were reported in the shortened New Yorker chapter. If those three and the chart were recovered, that would be 108/144 (75%). No relay was tested.
+* **Pre-experiment estimate.** The seven blocked assets are one chart on Simon Willison’s blog and six images at The New Yorker. Even if all seven could be fetched anonymously and kept in the right place, a relay alone could raise final matches only to **111/144 (77.1%)**, a gain of 4.9 percentage points. It could raise page-level availability to 134/144 (93.1%). Both are optimistic ceilings. Only three image omissions were reported in the shortened New Yorker chapter. If those three and the chart were recovered, that would be 108/144 (75%). The later trial above also tested receiving-origin failures.
 * **Bigger opportunity.** 23 readable assets did not match in the final books. They comprise one Guardian image, five Cloudflare assets, nine Substack images, six Wikipedia assets, one forum image and a second rendition of the same Aeon photo. These are different problems. Cloudflare blocks the loader, so the page can read its own images but the inline handoff sends only HTML. Two Cloudflare assets are tiny placeholders. The Substack selection drops engagement photos. Wikipedia includes SVG originals matched to PNG previews by name in the page survey but missed by the independent file comparator. A missing file match need not mean a missing illustration. Wikipedia also accounts for 81/144 assets, so this is a corpus estimate, not a prediction for unrelated sites.
 
 ## Handoff and content losses
@@ -23,7 +52,7 @@ The owner's HN link (23) retained 90.1% because the comments dominate. The Artic
 
 The full capture waits up to 2.5 seconds for a quiet interval in DOM mutations and completed resource loads. It samples the page height once, scrolls through at most 12 stops, restores the reading position and then opens the receiver. This bounds the scroll phase, not image downloads. The extractor reads lazy attributes, responsive sources, picture elements, noscript fallbacks and backgrounds. It preserves contributor images and Wikipedia sections. On the Julia forum, scrolling initially displaced the question. Keeping numbered posts while the site recycles rows restored the opening question and raised retention from 57.4% to 97.4%. Its 720-word book includes replies missing from the 155-word reference.
 
-## What was tested
+## Original trial method
 
 We ran the 20 core pages plus the owner's Hacker News link in fresh headless Chromium profiles. IDs follow the [full file comparison](parity-files.md). The separate Medium and Reddit reachability probes and YouTube extra are outside these 21. Each pair used default options. The reference is the actual EPUB saved by master's unpacked Chrome popup and loopback Python server at a975bc4. Another profile loaded the live publisher page and executed the installed bookmark code in that document. The test clicked Download EPUB in Dala after receipt. It simulated the bookmark action by evaluating its JavaScript, so it tests the publisher's external-script and fetch policy once the bookmark starts. It cannot establish that a particular mobile browser will start a bookmark.
 

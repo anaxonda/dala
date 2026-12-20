@@ -1,3 +1,9 @@
+## 2026-12-20 · Image relay experiment complete and removed
+
+[Results, design and cleanup](bookmarklet-feasibility.md#temporary-worker-experiment--20-december-2026) · [Paired local evidence](../parity-out/relay/index.html)
+
+Created only the temporary workers.dev Worker `dala-image-relay-test`. Deleted it after the trial and confirmed zero matches twice with the CLI. There is no live relay. All 31 image requests succeeded, median 162 ms. The five fresh bookmarklet pairs gained 22 images, seven matching previously missing master assets. That closes 17.5% of the 40-image gap. Three recovered matches came from receiving-origin restrictions on Cloudflare’s blog. Defer a permanent service. The broader merge comparison remains on hold. No website deployment, translation or merge.
+
 ## 2026-12-20 · Bookmarklet decision before the full parity rerun
 
 [Feasibility decision](bookmarklet-feasibility.md) · [21 fresh rows](bookmarklet-results.md) · [Local EPUBs and picture evidence](../parity-out/bookmarklet/index.html)
