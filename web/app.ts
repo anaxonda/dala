@@ -439,6 +439,37 @@ async function convert(pages:Queued[],original=false) {
 }
 
 async function openFile(file:File) {
+  if(/\.dala$/i.test(file.name)){
+    const invalid=()=>Error('This .dala file is invalid. Save the page again from the article tab.')
+    const record=(value:unknown):value is Record<string,unknown>=>
+      value!==null && typeof value==='object' && !Array.isArray(value)
+    function isWebUrl(value:unknown):value is string {
+      if(typeof value!=='string') return false
+      try {
+        const url=new URL(value)
+        return /^https?:$/.test(url.protocol) && !url.username && !url.password
+      }catch{return false}
+    }
+    function captureMap(value:unknown,images=false):Record<string,string>|undefined {
+      if(value===undefined) return
+      if(!record(value)) throw invalid()
+      const result:Record<string,string>=Object.create(null)
+      for(const [url,body] of Object.entries(value)){
+        if(!isWebUrl(url) || typeof body!=='string' || (images && !/^data:image\//i.test(body))) throw invalid()
+        result[url]=body
+      }
+      return result
+    }
+    let capture:unknown
+    try { capture=JSON.parse(await file.text()) } catch { throw invalid() }
+    if(!record(capture) || !isWebUrl(capture.url) || typeof capture.html!=='string' || !capture.html.trim()) throw invalid()
+    const count=await add({
+      url:capture.url,html:capture.html,images:captureMap(capture.images,true) ?? {},
+      responses:captureMap(capture.responses),via:'bookmarklet',
+    })
+    status(`Added ✓ (${count} in queue)`)
+    return
+  }
   const bytes=await file.arrayBuffer()
   const zip=await JSZip.loadAsync(bytes)
   if(zip.file('META-INF/container.xml')) await save(file.name.replace(/\.epub$/i,''),bytes)
@@ -449,7 +480,12 @@ async function openFile(file:File) {
   }
 }
 $('open').onclick=()=>$('file').click()
-$('file').onchange=()=>{const f=$('file').files?.[0]; if(f) openFile(f).catch(report)}
+$('file').onchange=()=>{
+  const field=$('file')
+  const file=field.files?.[0]
+  field.value=''
+  if(file) openFile(file).catch(report)
+}
 const dialog=document.querySelector('dialog')!
 const reader=document.querySelector('iframe')!
 let reading:Book | undefined

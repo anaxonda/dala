@@ -14,6 +14,7 @@ const serve=async(req,res)=>{
   const site=/^\/(index.html|app.js|capture.js|bitextual.js|reader.js|style.css)$/.test(path)
   const file=site?'build/site'+path:'../tests/fixtures/golden/generic/'+asset
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html')
+  if(path==='/isolated') res.setHeader('Cross-Origin-Opener-Policy','same-origin')
   const body=await readFile(file)
   if(path==='/second') {
     res.end(body.toString().replace('</article>', [
@@ -113,9 +114,29 @@ try {
         assert.match(await site.locator('#queue a').first().innerText(),/second/)
         assert.match(await site.locator('#queue li').first().innerText(),/1 image left out/)
         assert.equal(await site.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
-        const blocked=await context.newPage()
-        await blocked.goto(origin+'/index.html?receive=isolated')
+        const isolated=articleOrigin+'/isolated'
+        await page.goto(isolated)
+        const isolatedPopup=context.waitForEvent('page')
+        await run()
+        const blocked=await isolatedPopup
         await blocked.getByText(/site blocked the bookmark/).waitFor()
+        assert.equal(await blocked.evaluate(()=>window.opener),null)
+        const localFile=page.waitForEvent('download')
+        await page.getByText('Save page for Dala',{exact:true}).click()
+        const captureFile=await localFile
+        const capture=JSON.parse(await readFile(await captureFile.path(),'utf8'))
+        assert.equal(capture.url,isolated)
+        assert.match(capture.html,/<article/)
+        assert.ok(Object.values(capture.images).some(src=>src.startsWith('data:image/png')))
+        await blocked.locator('#file').setInputFiles({
+          name:'bad.dala',mimeType:'application/json',buffer:Buffer.from('{"url":"javascript:alert(1)"}'),
+        })
+        await blocked.getByText('This .dala file is invalid.',{exact:false}).waitFor()
+        await blocked.locator('#file').setInputFiles({
+          name:captureFile.suggestedFilename(),mimeType:'application/json',buffer:Buffer.from(JSON.stringify(capture)),
+        })
+        await blocked.getByText('Added ✓ (3 in queue)').waitFor()
+        await blocked.getByRole('button',{name:'Remove '+isolated+' from the queue'}).click()
         await blocked.close()
         const readable='https://example.org/public-post'
         await context.route(readable,route=>route.fulfill({

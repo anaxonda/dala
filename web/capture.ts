@@ -1,5 +1,6 @@
 import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts'
 import { prepareMedia } from './media.ts'
+import { settlePage } from './capture-settle.ts'
 
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
@@ -10,14 +11,16 @@ if(script?.src){
 
 async function capture(target:URL,shell:boolean) {
   const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
-  const root=document.documentElement
   if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
   else target.searchParams.set('receive',id)
   const windowName=shell?'_blank':'dala'
   // Touch browsers may suspend article requests as soon as a new tab takes focus.
   const touch=navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse)').matches
-  let tab=touch?null:window.open('',windowName)
+  // Opening the receiver can suspend scroll-triggered rendering in the article.
+  await settlePage().catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
+  const root=document.documentElement
   const clone=root.cloneNode(true) as HTMLElement
+  let tab=touch?null:window.open('',windowName)
   const responses:Record<string,string>={}, images:Record<string,string>={}
   const sources=new Map<string,string>()
   function prepare(root:HTMLElement, url:string, liveRoot?:HTMLElement) {
@@ -102,7 +105,19 @@ async function capture(target:URL,shell:boolean) {
       }
     }))
   }
-  await gather(sources.keys())
+  // A metadata cover may only be readable on the publisher origin. It is
+  // optional, so a failed preview must not add an omission to the queue.
+  const cover = clone.querySelector('meta[property="og:image"]')?.getAttribute('content')
+  const twitter = clone.querySelector('meta[name="twitter:image"],meta[name="twitter:image:src"]')?.getAttribute('content')
+  let preview: string | undefined
+  if (cover && twitter === cover && URL.canParse(cover, document.baseURI)) {
+    const image = new URL(cover, document.baseURI)
+    if (/^https?:$/.test(image.protocol) && !image.username && !image.password &&
+        !sources.has(image.href) && !/(?:logo|avatar|favicon|default[-_]?image)/i.test(image.pathname)) {
+      preview = image.href
+    }
+  }
+  await gather(preview ? [...sources.keys(),preview] : sources.keys())
   const alternates=new Set<string>()
   for(const [src,fallback] of sources){
     if(!images[src] && fallback && !sources.has(fallback)) alternates.add(fallback)
@@ -118,6 +133,21 @@ async function capture(target:URL,shell:boolean) {
   function send(targetTab:Window) {
     let sent=false
     let navigation:number|undefined
+    function saveCapture() {
+      const link=document.createElement('a')
+      link.href='#'
+      link.download='page.dala'
+      link.textContent='Save page for Dala'
+      link.style.cssText='all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px 16px;border-radius:8px;background:#116451;color:white;cursor:pointer;font:bold 16px system-ui'
+      link.onclick=()=>{
+        const blob=new Blob([JSON.stringify(page)],{type:'application/json'})
+        const objectUrl=URL.createObjectURL(blob)
+        link.href=objectUrl
+        setTimeout(()=>link.remove(),0)
+        setTimeout(()=>URL.revokeObjectURL(objectUrl),60000)
+      }
+      root.append(link)
+    }
     function done() {
       window.removeEventListener('message',reply)
       clearInterval(probe)
@@ -128,12 +158,17 @@ async function capture(target:URL,shell:boolean) {
       if(e.source!==targetTab || e.origin!==target.origin) return
       if(e.data?.ready===id && !sent){
         sent=true
-        clearInterval(probe)
         clearTimeout(navigation)
         targetTab.postMessage({page,id},target.origin)
       }else if(e.data?.received===id) done()
     }
-    const ping=()=>targetTab.postMessage({probe:id},target.origin)
+    function ping() {
+      if(targetTab.closed){
+        done()
+        // COOP can sever the window proxy even while the receiver stays open.
+        if(!shell) saveCapture()
+      }else if(!sent) targetTab.postMessage({probe:id},target.origin)
+    }
     const navigate=()=>{targetTab.location.href=target.href}
     window.addEventListener('message',reply)
     const probe=setInterval(ping,200)
@@ -143,7 +178,7 @@ async function capture(target:URL,shell:boolean) {
     }catch{}
     // Keep a live receiver's transient queue intact. Navigate only if it does not reply.
     ping()
-    navigation=window.setTimeout(navigate,1000)
+    if(!targetTab.closed) navigation=window.setTimeout(navigate,1000)
   }
   function open(){
     tab=window.open('',windowName)

@@ -98,7 +98,9 @@ export function receiveCapture(
   }
   addEventListener('message',incoming)
   if (opener) opener.postMessage({ready:id},'*')
-  else status('This site blocked the bookmark. Use the Dala extension to save the page.')
+  else status(reusable
+    ? 'This site blocked the bookmark. In the article tab, choose Save page for Dala. Then choose Open file under My books and select the .dala file.'
+    : 'This site blocked the bookmark. Use the Dala extension to save the page.')
   return ()=>removeEventListener('message',incoming)
 }
 
