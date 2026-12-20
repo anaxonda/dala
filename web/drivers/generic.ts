@@ -1,7 +1,7 @@
 import { Readability } from "@mozilla/readability"
 import createDOMPurify from "dompurify"
 import { prepareMedia } from "../media.ts"
-import { articleTitle, meta, parseHtml, plainText, webUrl } from "./shared.ts"
+import { escapeHtml, articleTitle, meta, parseHtml, plainText, webUrl } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
 
 const widgets = [
@@ -24,9 +24,12 @@ export function resolveMediaAndLinks(root: ParentNode, url: string): void {
   prepareMedia(root, url)
 }
 
-export function sanitizeArticle(html: string, url: string, cover?: { image: Element; identity: string }): string {
+export function sanitizeArticle(
+  html: string, url: string, cover?: { image: Element; identity: string }, standfirst?: Element | null,
+): string {
   const doc = parseHtml(html)
   resolveMediaAndLinks(doc, url)
+  if (standfirst && !plainText(doc.body).includes(plainText(standfirst))) doc.body.prepend(standfirst)
   if (cover && !Array.from(doc.images).some(img => imageIdentity(img.getAttribute("src"), url) === cover.identity)) {
     doc.body.prepend(cover.image)
   }
@@ -95,11 +98,23 @@ function imageIdentity(src: string | null | undefined, url: string): string | un
 }
 
 function editorialCover(doc: Document, url: string) {
-  const identity = imageIdentity(meta(doc, "og:image"), url)
-  if (!identity) return
-  const candidates = doc.querySelectorAll("article img[src], main img[src], [role='main'] img[src]")
-  const rendered = Array.from(candidates).find(img => imageIdentity(img.getAttribute("src"), url) === identity)
-  if (!rendered) return
+  const socialIdentity = imageIdentity(meta(doc, "og:image"), url)
+  const candidates = Array.from(doc.querySelectorAll("article img[src], main img[src], [role='main'] img[src]"))
+  const story = doc.querySelector("article")
+  const lead = story?.querySelector("figure img[src]")
+  const leadFigure = lead?.closest("figure")
+  // A publisher may use a different crop or an unrelated image for social
+  // sharing. On the page, an explicit lead asset or eager captioned figure
+  // identifies the article image even when its URL differs.
+  const editorialLead = lead?.getAttribute("alt")?.trim() && (
+    leadFigure?.closest("header .lead-asset, .lead-article-image") ||
+    (lead.getAttribute("loading") === "eager" && leadFigure?.querySelector("figcaption"))
+  )
+  const rendered = editorialLead ? lead : candidates.find(img =>
+    socialIdentity && imageIdentity(img.getAttribute("src"), url) === socialIdentity
+  )
+  const identity = imageIdentity(rendered?.getAttribute("src"), url)
+  if (!rendered || !identity) return
   const existingFigure = rendered.closest("figure")
   const image = existingFigure ? existingFigure.cloneNode(true) as Element : doc.createElement("figure")
   if (!existingFigure) image.append(rendered.cloneNode(true))
@@ -109,7 +124,8 @@ function editorialCover(doc: Document, url: string) {
 export function extractGeneric(document: Document, url: string): Extracted {
   const doc = document.cloneNode(true) as Document
   const sourceTitle = articleTitle(doc)
-  const author = meta(doc, "author") || meta(doc, "article:author")
+  const bylineLinks = Array.from(doc.querySelectorAll("article a[rel~='author']")).map(plainText).filter(Boolean)
+  const author = [...new Set(bylineLinks)].join(", ") || meta(doc, "author") || meta(doc, "article:author")
   resolveMediaAndLinks(doc, url)
   cleanPage(doc)
   // Readability uses document.baseURI to resolve links. Ignore captured base tags.
@@ -123,17 +139,28 @@ export function extractGeneric(document: Document, url: string): Extracted {
   // Multi-column stories can split the body into separate sibling blocks.
   // Readability sometimes selects only the final column.
   const story = doc.querySelector("article")
+  const standfirst = story?.querySelector("[data-gu-name='standfirst']")
   const parts = Array.from(story?.querySelectorAll(".post-content") ?? [])
     .filter(part => !part.parentElement?.closest(".post-content") && part.closest("article") === story)
   if (story && parts.length > 1 && parts.every(part => part.querySelector("p"))) {
     const lead = Array.from(story.querySelectorAll(":scope > header p, :scope > header img.intro-image"))
       .filter(node => !node.closest(".byline, .author, .post-meta") && !node.parentElement?.closest("p"))
       .map(node => node.outerHTML)
+    const kicker = story.querySelector(":scope > header .upper-deck__text")
+    if (kicker) lead.unshift(`<p>${kicker.innerHTML}</p>`)
     return {
       title: sourceTitle || url, author,
-      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover),
+      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover, standfirst),
     }
   }
+  // Some headers place the date and byline on either side of the title.
+  // Preserve these facts together without copying the share/navigation menus.
+  const header = story?.querySelector("header:has(time):has(h1)")
+  const date = plainText(header?.querySelector("time"))
+  const writer = plainText(header?.querySelector("a[href*='/author/'] bdi"))
+  const duration = Array.from(header?.querySelectorAll("span") ?? []).map(plainText)
+    .find(value => /^\d+ min(?:ute)?s? read$/i.test(value))
+  const publication = date && writer ? [date,writer,duration].filter(Boolean).join(" · ") : ""
   const fallbackHtml = fallback.innerHTML
   const galleryFigures = Array.from(fallback.querySelectorAll("figure"))
     .filter(figure => figure.querySelector("img") && figure.querySelector("figcaption")).length
@@ -142,9 +169,11 @@ export function extractGeneric(document: Document, url: string): Extracted {
   const retainedCaptions = content?.match(/<figcaption\b/gi)?.length ?? 0
   // Readability can select the short introduction and drop the body of a photo essay.
   const useGallery = fallback !== doc.body && galleryFigures >= 3 && retainedCaptions < galleryFigures / 2
+  const body = useGallery ? fallbackHtml : content || fallbackHtml
+  const credit = publication && !body.includes(escapeHtml(writer)) ? `<p><em>${escapeHtml(publication)}</em></p>` : ""
   return {
     title: result?.title || sourceTitle || url,
-    author: result?.byline || author,
-    html: sanitizeArticle(useGallery ? fallbackHtml : content || fallbackHtml, url, cover),
+    author: bylineLinks.length ? author : result?.byline || author,
+    html: sanitizeArticle(credit + body, url, cover, standfirst),
   }
 }

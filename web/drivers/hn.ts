@@ -38,6 +38,7 @@ function linkedStoryUrl(url: string | undefined | null, base: string): URL | und
 
 export async function extractHn(
   capture: Capture, document: Document | undefined, linked: LinkedArticle, fetcher?: Fetcher,
+  noComments = false,
 ): Promise<Extracted | undefined> {
   const id = new URL(capture.url).searchParams.get("id")
   if (!id || !/^\d+$/.test(id)) return
@@ -55,11 +56,11 @@ export async function extractHn(
     const storyLink = document?.querySelector(".titleline > a")
     const title = plainText(storyLink) || articleTitle(document)
     const body = document?.querySelector(".toptext")?.outerHTML ?? ""
-    const rows = Array.from(document?.querySelectorAll(".comment-tree .comtr") ?? [])
+    const rows = noComments ? [] : Array.from(document?.querySelectorAll(".comment-tree .comtr") ?? [])
     let current = document
     let url = new URL(capture.url)
     const seen = new Set([url.href])
-    while (current && seen.size <= 10) {
+    while (!noComments && current && seen.size <= 10) {
       const next = webUrl(current.querySelector(".morelink[href]")?.getAttribute("href"), url.href)
       if (!next || next.origin !== url.origin || seen.has(next.href)) break
       seen.add(next.href)
@@ -75,7 +76,7 @@ export async function extractHn(
       const discussion = renderDiscussion(capturedComments(rows))
       return {
         title,
-        author: plainText(document?.querySelector(".subtext .hnuser")) || "Hacker News",
+        author: plainText(document?.querySelector(".subtext .hnuser, .subtext a[href^='user?id=']")) || "Hacker News",
         tocTitle: "Article",
         discussionLayout: "nested",
         discussionHeading: "Comments",
@@ -121,7 +122,7 @@ export async function extractHn(
   const target = external && external.hostname !== "news.ycombinator.com" ? external.href : undefined
   const article = target ? await linked(target) : undefined
   const html = target ? article?.html || missingArticleHtml(target) : story.text || ""
-  const discussion = await comments(story, -1)
+  const discussion = noComments ? [] : await comments(story, -1)
   discussion.sort((a, b) => (a.time ?? 0) - (b.time ?? 0))
   return {
     title: story.title,
@@ -137,7 +138,7 @@ export async function extractHn(
 
 function missingArticleHtml(url: string): string {
   return `<div class="missing-article"><p>Dala couldn’t save the linked article.</p>
-    <p><a href="${escapeHtml(url)}">Open the linked article</a> and use Add to Dala to include it separately.</p></div>`
+    <p><a href="${escapeHtml(url)}">Open the linked article</a> and use Add to Dala to include it separately, or download this thread with the Dala extension.</p></div>`
 }
 
 function capturedComments(rows: Element[]): HnComment[] {
@@ -153,7 +154,7 @@ function capturedComments(rows: Element[]): HnComment[] {
     const indent = Number(row.querySelector(".ind")?.getAttribute("indent") ??
       row.querySelector(".ind img")?.getAttribute("width") ?? 0)
     while (parents.length && parents.at(-1)!.indent >= indent) parents.pop()
-    const node = { id, author: plainText(row.querySelector(".hnuser")) || "Anonymous", html: body.innerHTML, replies: [] }
+    const node = { id, author: plainText(row.querySelector(".hnuser, .comhead > a[href^='user?id=']")) || "Anonymous", html: body.innerHTML, replies: [] }
     const siblings = parents.at(-1)?.node.replies ?? roots
     siblings.push(node)
     parents.push({ indent, node })

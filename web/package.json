@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node --experimental-strip-types build.ts",
     "check": "tsc --noEmit",
-    "test": "node --experimental-strip-types extract.test.ts && node --experimental-strip-types parity.test.ts && node --experimental-strip-types translate.test.ts && node --experimental-strip-types media.test.ts",
+    "test": "node --experimental-strip-types extract.test.ts && node --experimental-strip-types parity.test.ts && node --experimental-strip-types translate.test.ts && node --experimental-strip-types media.test.ts && node --experimental-strip-types content.test.ts",
     "browsers": "npm run build && node browsers.mjs"
   },
   "devDependencies": {

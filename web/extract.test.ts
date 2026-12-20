@@ -24,6 +24,69 @@ async function fixture(driver: string): Promise<Capture> {
   return { url, html: html ? await load(html) : undefined, responses: Object.fromEntries(records) }
 }
 
+test("chooses readable author metadata from captured article and page schemas", async () => {
+  const heading = '<main><article><h1>Reported story</h1><p>What the reporters found.</p></article></main>'
+  const script = (nodes: unknown) => `<script type="application/ld+json">${JSON.stringify(nodes)}</script>`
+  const cases: { url: string; head: string; author: string }[] = [
+    {
+      url: "https://www.theguardian.com/news/story",
+      head: '<meta property="article:author" content="https://example.org/first,https://example.org/second">' +
+        script({ "@type": "NewsArticle", author: [{ name: "Oliver Milman" }, { name: "Ian Sample" }] }),
+      author: "Oliver Milman; Ian Sample",
+    }, {
+      url: "https://arstechnica.com/science/2022/07/story/",
+      head: script({ "@graph": [
+        { "@type": "WebPage", author: { name: "Editorial staff" } },
+        { "@type": ["CreativeWork", "NewsArticle"], author: { "@id": "#editor" } },
+        { "@type": "Person", "@id": "#editor", name: "John Timmer" },
+      ] }),
+      author: "John Timmer",
+    }, {
+      url: "https://science.nasa.gov/mission/story/",
+      head: '<meta name="generator" content="WordPress">' +
+        script({ "@graph": [{ "@type": "Article", author: { name: "Marty McCoy" } }] }),
+      author: "Marty McCoy",
+    }, {
+      url: "https://science.nasa.gov/mission/story/",
+      head: '<meta name="generator" content="WordPress"><meta name="twitter:creator" content="@NASA">' +
+        '<meta name="twitter:label1" content="Written by"><meta name="twitter:data1" content="Marty McCoy">',
+      author: "Marty McCoy",
+    }, {
+      url: "https://www.quantamagazine.org/year-in-math/",
+      head: script({ "@graph": [{ "@type": "WebPage", author: { name: "Jordana Cepelewicz" } }] }),
+      author: "Jordana Cepelewicz",
+    }, {
+      url: "https://aeon.co/essays/language/",
+      head: '<script type="application/ld+json">{bad json}</script>' +
+        script([{ "@type": "Article", author: [{ name: "Lane Greene" }] }]),
+      author: "Lane Greene",
+    },
+  ]
+  for (const { url, head, author } of cases) {
+    const article = await extract({ url, html: `<head><title>Reported story</title>${head}</head>${heading}` })
+    assert.equal(article.author, author, url)
+  }
+})
+
+test("recognizes a personal-site heading as the linked Hacker News chapter title and byline", async () => {
+  const url = "https://news.ycombinator.com/item?id=7"
+  const publisher = "https://example.org/article"
+  const response = JSON.stringify({ title: "Linked post", author: "submitter", url: publisher })
+  const story = (title: string) => `<title>${title}</title>
+    <header><h1><a class="website-title" href="/">Alex Doe</a></h1></header>
+    <main><article><h1>My article</h1><p>A paragraph written by the publisher.</p></article></main>`
+  const makeCapture = (title: string): Capture => ({
+    url,
+    responses: { "https://hn.algolia.com/api/v1/items/7": response, [publisher]: story(title) },
+  })
+  const personal = await extract(makeCapture("ADoe"))
+  assert.equal(personal.title, "Linked post")
+  assert.equal(personal.author, "submitter")
+  assert.deepEqual(personal.linkedArticle, { url: publisher, title: "Alex Doe", author: "Alex Doe" })
+  const other = await extract(makeCapture("Technical blog"))
+  assert.equal(other.linkedArticle?.author, undefined)
+})
+
 test("replays the captured Hacker News story and its nested discussion", async () => {
   const article = await extract(await fixture("hn"))
   assert.equal(article.title, "Ask HN: What makes a good field notebook?")
@@ -249,4 +312,65 @@ test("preserves classic WordPress comments when a reply list follows its parent"
   assert.match(comments[0].textContent ?? "", /Fern.*The first comment/s)
   assert.match(comments[0].querySelector("ol li")?.textContent ?? "", /Ivy.*A nested reply/s)
   assert.match(comments[1].textContent ?? "", /Oak.*The second comment/s)
+})
+
+test("keeps a rendered lead figure whose URL differs from the social preview", async () => {
+  const lead = '<img src="/lead.jpg" loading="eager" alt="Galaxy cluster">'
+  const content = '<p>The telescope recorded a distant galaxy cluster in a field of stars. ' +
+    'The article describes its optics and how astronomers reconstructed the image.</p>'
+  for (const figure of [
+    `<figure>${lead}<figcaption>The first telescope image.</figcaption></figure>`,
+    '<header><div class="lead-asset"><figure><img src="/lead.jpg" alt="Galaxy cluster"></figure></div></header>',
+  ]) {
+    const article = await extract({
+      url: "https://example.org/telescope",
+      html: `<title>Telescope</title><meta property="og:image" content="https://example.org/social.jpg">
+        <meta property="article:author" content="https://example.org/people/fern">
+        <article><h1>Telescope</h1><a rel="author" href="/people/fern">Fern</a>${figure}
+          <div data-gu-name="standfirst"><p>The published article’s introductory summary.</p></div>
+          <div>${content.repeat(8)}</div>
+        </article>`,
+    })
+    const body = parse(article.html)
+    assert.equal(body.querySelectorAll('img[src="https://example.org/lead.jpg"]').length, 1)
+    assert.equal(body.querySelectorAll('img[src="https://example.org/social.jpg"]').length, 0)
+    assert.equal(article.author, "Fern")
+    assert.equal((body.body.textContent ?? "").match(/introductory summary/g)?.length, 1)
+    if (figure.includes("figcaption")) {
+      assert.equal(body.querySelector('figcaption')?.textContent, "The first telescope image.")
+    }
+  }
+})
+
+test("retains HN HTML fallback bylines when profile links have no class", async () => {
+  const article = await extract({
+    url: "https://news.ycombinator.com/item?id=9",
+    html: `<table><tr><td><span class="titleline"><a href="item?id=9">Ask HN</a></span></td></tr>
+      <tr><td class="subtext"><a href="user?id=atlas">atlas</a></td></tr></table>
+      <table class="comment-tree"><tr class="comtr" id="10"><td class="default">
+        <span class="comhead"><a href="user?id=fern">fern</a></span>
+        <div class="commtext">A retained comment.</div>
+      </td></tr></table>`,
+  })
+  assert.equal(article.author, "atlas")
+  assert.match(parse(article.html).querySelector(".comment-header")?.textContent ?? "", /^fern/)
+})
+
+test("preserves section headings on a custom Substack domain without API metadata", async () => {
+  const article = await extract({url:"https://letters.example/p/report",html:
+    '<h1 class="post-title">Field study</h1><h3 class="subtitle">An update</h3>' +
+    '<div class="dt-post-body"><div class="body markup"><p>Text</p><h1 class="header-anchor-post">Results</h1><p>Findings</p></div></div>'})
+  assert.match(article.html,/An update[\s\S]*Text[\s\S]*Results[\s\S]*Findings/)
+  assert.equal(article.tocTitle,"Field study")
+})
+
+test("keeps a dated header credit without copying the header menu", async () => {
+  const article = await extract({url:"https://example.org/post",html:
+    '<article><header><time>June 2</time><h1>News</h1><a href="/author/test"><bdi>Alex</bdi></a>' +
+    '<span>8 minute read</span><button>Copy link</button></header><div><p>'+"Long article. ".repeat(80)+'</p></div></article>'})
+  assert.equal(article.author,"Alex")
+  const text = parse(article.html).body.textContent!
+  assert.match(text,/June 2.*Alex.*8 minute read/)
+  assert.equal(text.match(/Alex/g)?.length,1)
+  assert.doesNotMatch(article.html,/Copy link/)
 })

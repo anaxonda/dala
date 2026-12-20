@@ -28,28 +28,32 @@ function preloadedPost(capture: Capture): SubstackPost | undefined {
 
 export function isSubstack(capture: Capture, doc?: Document): boolean {
   return hostMatches(new URL(capture.url).hostname, "substack.com") ||
-    Boolean(meta(doc, "substack:post_id") || preloadedPost(capture)?.id)
+    Boolean(doc?.querySelector(".dt-post-body .body.markup") || meta(doc, "substack:post_id") || preloadedPost(capture)?.id)
 }
 
 export async function extractSubstack(
   capture: Capture, doc: Document | undefined, fetcher?: Fetcher,
+  noComments = false,
 ): Promise<Extracted | undefined> {
   const source = new URL(capture.url)
   const slug = source.pathname.match(/\/(?:p|in)\/([^/]+)/)?.[1]
   const apiPath = `/api/v1/posts/${slug}`
   let post = preloadedPost(capture)
-  if (slug) {
+  // Custom domains can expose the complete post but no API metadata.
+  // Retain rendered section headings and avoid a redundant cross-site request.
+  const rendered = doc?.querySelector(".dt-post-body .body.markup")
+  if (slug && (!rendered || post || meta(doc, "substack:post_id"))) {
     post = await readJson<SubstackPost>(capture, `${source.origin}${apiPath}`, fetcher,
       url => (url.origin === source.origin || hostMatches(url.hostname, "substack.com")) &&
         url.pathname === apiPath) ?? post
   }
   const title = post?.title || articleTitle(doc)
-  const body = doc?.querySelector(".body.markup, .available-content, .post-content, article")
+  const body = rendered ?? doc?.querySelector(".body.markup") ?? doc?.querySelector(".available-content, .post-content") ?? doc?.querySelector("article")
   if (!title) return
 
   const id = String(post?.id || meta(doc, "substack:post_id") || "")
   const comments: SubstackComment[] = []
-  if (/^\d+$/.test(id)) {
+  if (!noComments && /^\d+$/.test(id)) {
     const path = `/api/v1/posts/${id}/comments`
     const alternate = `/api/v1/post/${id}/comments`
     const publication = post?.publication?.subdomain
@@ -83,9 +87,12 @@ export async function extractSubstack(
       replies: Array.isArray(item.children) ? normalize(item.children, depth + 1) : [],
     }] : [])
   }
-  const html = (post?.body_html || body?.innerHTML || "") + commentsHtml(normalize(comments), "Substack Comments")
+  const subtitle = rendered && doc?.querySelector(".post-title + .subtitle")?.textContent?.trim()
+  const heading = subtitle && /[\p{L}\p{N}]/u.test(subtitle) ? `<p><em>${escapeHtml(subtitle)}</em></p>` : ""
+  const text = post?.body_html || body?.innerHTML || ""
+  const html = (text && heading + text) + commentsHtml(normalize(comments), "Substack Comments")
   return html ? {
     title, author: post?.publishedBylines?.[0]?.name || meta(doc, "author") || "Substack",
-    tocTitle: "Article", discussionLayout: "nested", html,
+    tocTitle: comments.length ? "Article" : title, discussionLayout: "nested", html,
   } : undefined
 }

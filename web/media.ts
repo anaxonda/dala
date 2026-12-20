@@ -126,7 +126,7 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
     if (fallback) img.setAttribute("data-dala-image-fallback", fallback)
     else img.removeAttribute("data-dala-image-fallback")
     for (const attr of Array.from(img.attributes)) {
-      if (attr.name === "srcset" || attr.name === "sizes" || attr.name === "loading" ||
+      if (attr.name === "srcset" || attr.name === "sizes" || (attr.name === "loading" && attr.value !== "eager") ||
           (attr.name.startsWith("data-") && attr.name !== "data-dala-image-fallback")) img.removeAttribute(attr.name)
     }
     if (picture) picture.replaceWith(img)

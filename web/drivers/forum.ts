@@ -35,8 +35,13 @@ interface Post {
   body: Element
 }
 
+export interface ForumOptions {
+  includesPage?: (page: number) => boolean
+  lastPage?: number
+}
+
 export async function extractForum(
-  capture: Capture, document: Document, fetcher?: Fetcher,
+  capture: Capture, document: Document, fetcher?: Fetcher, options: ForumOptions = {},
 ): Promise<Extracted | undefined> {
   const title = articleTitle(document) || capture.url
   let doc = document
@@ -46,11 +51,12 @@ export async function extractForum(
   const pages: { page: number; posts: Post[] }[] = []
   const seenUrls = new Set<string>()
   const anchors = new Map<string, string>()
-  for (let count = 0; count < 100; count++) {
+  for (let count = 0; count < 100 && page <= (options.lastPage ?? Infinity); count++) {
     if (seenUrls.has(url.href)) break
     seenUrls.add(url.href)
     const posts: Post[] = []
-    for (const post of doc.querySelectorAll(postSelector)) {
+    const selected = options.includesPage?.(page) ?? true
+    for (const post of selected ? doc.querySelectorAll(postSelector) : []) {
       const body = post.querySelector('.message-body, .message-content, .messageContent, .bbWrapper, .post[itemprop="text"], .cooked')
       if (!body) continue
       const safeBody = body.cloneNode(true) as Element
@@ -73,6 +79,7 @@ export async function extractForum(
       posts.push({ id: anchor, author: author.replace(/,$/, ""), date: time?.getAttribute("datetime") || plainText(time), body: safeBody })
     }
     if (posts.length) pages.push({ page, posts })
+    if (page === options.lastPage) break
     const next = nextPage(doc, url, page)
     if (!next || seenUrls.has(next.href)) break
     const html = await readResponse(capture, next.href, fetcher)
