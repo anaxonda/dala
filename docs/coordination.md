@@ -1,14 +1,27 @@
+## 2026-12-20 · Updated epub-tools pin
+
+Vendor **57f5efbbcf85d3d225864cc12df080c9888c9d1f**. [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50690468025) · [API and shell build example](bundle-api.md#printing-under-a-strict-content-policy)
+
+| File | SHA-256 |
+| --- | --- |
+| [lib/dala.js](https://anaxonda.github.io/dala/lib/dala.js) | `c0bdb184ac040569a5327c936a8220106fffdb63d77e16f402fe3681866d8195` |
+| [lib/capture.js](https://anaxonda.github.io/dala/lib/capture.js) | `3781713bf840ae4903be762fe811d898e4de717023df8168ef1b507c588b3fad` |
+
+The two Pages files match the local build. The capture script is unchanged. Both capture entry points supply a title and, when known, a comment count. Omissions include a display label. The shell can write each size’s `printCss(size)` at build time and pass its absolute URL as `printHtml(epub, size, {stylesheetUrl})`. Existing calls still return a self-contained document.
+
+Type checking and 69 web tests passed. Headless Chromium and Firefox rendered the linked stylesheet under a strict policy in blob and srcdoc frames with HTML from both the window and worker. The bookmark receiver passed both capture modes in Chromium. The Chrome ZIP, unsigned Firefox XPI and installer ZIP passed archive checks. The finished-file decision remains on hold. No live parity rerun or changes to the shell repository in this update.
+
 ## 2026-12-20 · Owner review ready, merge on hold
 
 [Decision and remaining gaps](parity-report.md) · [33 groups](parity-files.md) · [Local index](../parity-out/index.html) · [Verified Pages deployment](https://github.com/anaxonda/dala/actions/runs/50685198175)
 
 The five paths produced 129 EPUBs from 165 attempts. All 232 local Markdown links, 129 file hashes and archive checks passed. Of 126 actual pairs, 34 had comparable reading content, six read better and 86 were graded worse. The other 72 pair pages identify unavailable downloads. The 72 MB ignored folder includes the spend ledger. Keep it in place. The extension reached 98.71% median word retention across 19 available core pairs against the master popup. Missing pictures, restricted captures, navigation and metadata still block parity. The latest translation group used standard OpenRouter routing for gpt-6-luna. All five English/Spanish files contain the article without the donation dialog. The conservative spend estimate across rounds is under $0.085.
 
-Python passed 478 tests. The deployed web build passed type checking and 69 tests. No tag or master merge. The bundle pin below is the last web change. Later commits only add the comparison tooling, tests and reports.
+Python passed 478 tests. The deployed web build passed type checking and 69 tests. No tag or master merge. The original comparison pin below has since been superseded by the shell update.
 
 ## 2026-12-20 · epub-tools pin and live reruns
 
-The shell can vendor **bfd90e3fde63c2ea880c958a5dbf59edfacf1acc**. Both [bundle files](bundle-api.md) on Pages match the local build exactly. Keep them together. No tag or master merge.
+The previous shell pin was **bfd90e3fde63c2ea880c958a5dbf59edfacf1acc**. Both files matched the build at that revision. Keep them together. No tag or master merge.
 
 | File | SHA-256 |
 | --- | --- |
