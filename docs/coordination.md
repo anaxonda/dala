@@ -1,3 +1,7 @@
+## 2026-12-20 · Owner checks A and B, feature work C and D
+
+Pasting HN 50945257 retained all 94 comments in the Algolia response, one fewer than master. The publisher denied browser access. The queue and Article chapter explain how to add it. Extension capture fetched the article and all three images. The updated reader at bitextual-epub 091262e hides bilingual controls for plain books and shows authors, sources, date and chapter links. Verified on the supplied EPUB and both browser outputs. Verified all 14 Python CLI and server comparisons against a975bc4. Both browser paths matched all seven recorded fixtures on coverage, navigation and book metadata. Five of 20 live page policies blocked capture.js, with fallback EPUBs on all five. The first deployment snapshot passed type checking and 40 tests. Next comes wiring the popup and advanced options, then the full feature checklist and decision report.
+
 ## 2026-12-20 · Owner review in progress
 
 The supplied HN 50945257 master EPUB is now an additional acceptance case. Test linked article success in the extension and blocked CORS on a pasted link. Preserve comments, navigation and explicit missing-content guidance. Sync the reader from bitextual-epub 091262e and show book details and plain-book controls. Baseline Python passed 472 tests. Live Medium returned HTTP 403, so an additional WordPress article keeps the live cohort at 20.
