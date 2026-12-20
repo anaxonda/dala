@@ -11,8 +11,8 @@ The queue reported that the linked article could not be saved and offered a link
 | Article chapter | Publisher text and three embedded images | Source links and instructions to add the linked article |
 | Comments | 95 | 94 |
 | Comment navigation | Parent, next sibling, thread root, next thread | Same, with every control resolving to a comment |
-| Size | 274,588 bytes | 24,301 bytes |
+| Size | 274,588 bytes | 24,619 bytes |
 
 The browser preserved all 94 comment bodies that shared an ID with the Python output, after whitespace normalization. The saved Algolia response omitted the master-only comment, ID 50981291.
 
-The first run used live public responses. The comparison table uses a replay of the saved Algolia response through the updated browser build, with the publisher request blocked to reproduce the observed CORS failure. The live EPUB, replay EPUB, Python reference, response snapshots, and reproduction scripts are under `/tmp/dala-browser-scratch/hn-master/`.
+The first run used live public responses. The comparison table uses a replay of the saved Algolia response through the updated browser build, with the publisher request blocked to reproduce the observed CORS failure. The separate [extension replay](parity-live.md#linked-hacker-news-article) retrieved the publisher article and all three images. See [chapter screenshots](parity-samples/README.md).

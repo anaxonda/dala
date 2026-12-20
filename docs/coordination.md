@@ -1,3 +1,25 @@
+## 2026-12-20 · Round 3 feature checklist
+
+| Owner request | Status | Evidence or limit |
+| --- | --- | --- |
+| A. HN 50945257 | Done for the extension, partial for pasted links | Extension recovered the three images, article, metadata and linked comments. Standalone reports the blocked article and offers Add to Dala or the extension. The saved API result lacked one of the 95 master comments. |
+| B. Reader | Done | Synced plain mode from 091262e, hid unknown language, added book details and chapter links, integrated the Dala back button, and compared with MuPDF. |
+| C. Queue and copy | Done | One main download button, pending links included, editing and selection, one Options section, shorter storage text. |
+| D. Current page, queue, selected and all tabs, bundle and title | Done in extension | Tab enumeration and direct tab access are unavailable to the standalone site. |
+| EPUB, print PDF, images, thumbnails | Partial | Three print sizes and image presets, grayscale and text-only books. PDF uses the OS print dialog. Video images use available YouTube stills. |
+| Filters, feeds, forums, HN lookup, archive | Partial | Supported for recognized sources. Feed history, missing API data, pagination and cross-site rules can limit results. |
+| Translation and summary | Partial | Four layouts, three scopes, languages, glossary, cache, test, fallback and summary implemented. Provider availability and reader popup support vary. All round 3 provider checks used mocks. |
+| Cookies and challenge handling | Partial | Extension can use the signed-in session and open blocked links. The site cannot inspect other tabs or other sites’ cookies. |
+| Progress and recovery | Partial | Cancel, finish, retry and export original verified in the reading queue tab. Browser jobs lack durable server checkpoints. |
+
+The [feature matrix](parity-features.md) gives the details. Three engines passed at desktop and touch widths. Both unpacked extensions and all three archive checks passed. Final live medians remain below the proposed 98% cutoff. Keep master unchanged.
+
+## 2026-12-20 · Recorded fixture and translation verification
+
+The updated extension and standalone bookmarklet downloaded all 14 recorded Chromium EPUBs. Every fixture reached 100% four-word coverage and precision. Package metadata, spine chapter order, TOC hierarchy and targets, and the single image placement matched Python. The [offline replay report](parity-fixtures.md) records the setup and all seven results.
+
+The browser translation controls support source and target languages, four layouts, three scopes, a glossary, translation testing, and optional saved translations with clearing. AI summary uses the chosen AI service. The standalone Chromium UI produced an EPUB with a summary and translation footnotes using mocked responses. Native footnote popup behavior depends on the EPUB reader. Ten mocked translation tests passed, including provider fallback and rejected mismatched keys. Type checking and all 59 web tests passed. No translation service received a request.
+
 ## 2026-12-20 · Owner checks A and B, feature work C and D
 
 Pasting HN 50945257 retained all 94 comments in the Algolia response, one fewer than master. The publisher denied browser access. The queue and Article chapter explain how to add it. Extension capture fetched the article and all three images. The updated reader at bitextual-epub 091262e hides bilingual controls for plain books and shows authors, sources, date and chapter links. Verified on the supplied EPUB and both browser outputs. Verified all 14 Python CLI and server comparisons against a975bc4. Both browser paths matched all seven recorded fixtures on coverage, navigation and book metadata. Five of 20 live page policies blocked capture.js, with fallback EPUBs on all five. The first deployment snapshot passed type checking and 40 tests. Next comes wiring the popup and advanced options, then the full feature checklist and decision report.

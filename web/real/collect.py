@@ -35,6 +35,8 @@ CORPUS = (
     ("long-form magazine", "https://aeon.co/essays/why-language-might-be-the-optimal-self-regulating-system"),
     ("long-form magazine", "https://www.newyorker.com/magazine/2015/07/20/the-really-big-one"),
     ("long-form magazine", "https://www.smithsonianmag.com/smithsonian-institution/laptops-powered-american-revolution-180958253/"),
+    ("WordPress", "https://wordpress.com/blog/2012/07/12/around-the-carousel-again/"),
+    ("HN thread", "https://news.ycombinator.com/item?id=50945257"),
 )
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 REDDIT_RECORDING = (
@@ -77,7 +79,10 @@ def fetch_html(folder: Path, category: str, url: str) -> None:
             raise ValueError(f"HTML size out of range: {len(data)} bytes")
         html = data.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
         final_url = response.url
-    meta = {"url": url, "finalUrl": final_url, "category": category}
+        csp = response.headers.get_all("Content-Security-Policy", [])
+        csp_report_only = response.headers.get_all("Content-Security-Policy-Report-Only", [])
+    meta = {"url": url, "finalUrl": final_url, "category": category,
+            "csp": csp, "cspReportOnly": csp_report_only}
     if is_reddit:
         html = reddit_listing(json.loads(html), url)
         meta.update(finalUrl=url, captureType="reddit-api", snapshotSource=REDDIT_RECORDING)
