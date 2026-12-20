@@ -4,7 +4,7 @@ import test from "node:test"
 import { JSDOM } from "jsdom"
 import JSZip from "jszip"
 import type { Article, Capture, Fetcher } from "./types.ts"
-import { createReaderHtml } from "./vendor/reader.ts"
+import { readerHtml } from "./vendor/bitextual.js"
 
 const { window } = new JSDOM("")
 Object.assign(globalThis, {
@@ -300,10 +300,12 @@ test("keeps the linked HN article and comments in separate chapters whether the 
     for (const anchor of discussion.querySelectorAll(".nav-btn[href]")) {
       assert.ok(discussion.getElementById(anchor.getAttribute("href")!.slice(1)))
     }
-    const reader = parse(await createReaderHtml(bytes))
+    const reader = parse(await readerHtml(bytes, { resizeImage: false }))
     const readerArrows = Array.from(reader.querySelectorAll("main a")).filter(link => /^[↑→⏮⏭]$/u.test(link.textContent ?? ""))
     assert.deepEqual(new Set(readerArrows.map(link => link.textContent)), new Set(["↑", "→", "⏮", "⏭"]))
-    assert.ok(reader.querySelector('.pair[style*="--depth:1"]'), "Reader distinguishes replies from root comments")
+    assert.ok(Array.from(reader.querySelectorAll('.pair.ld1 .lst')).some(block=>block.textContent === "Thread one"))
+    assert.ok(Array.from(reader.querySelectorAll('.pair.ld2 .lst')).some(block=>block.textContent === "First reply"))
+    assert.ok(Array.from(reader.querySelectorAll('.pair.ld3 .lst')).some(block=>block.textContent === "Nested reply"))
     for (const arrow of readerArrows) {
       const href = arrow.getAttribute("href")
       assert.ok(href?.startsWith("#") && reader.getElementById(href.slice(1)), "Reader thread navigation has a valid target")
@@ -328,7 +330,7 @@ test("preserves EPUB popup translation roles and renders translation layout styl
   assert.equal(doc.querySelector("a[role='doc-noteref']")?.getAttributeNS(namespace, "type"), "noteref")
   assert.equal(doc.querySelector("aside[role='doc-footnote']")?.getAttributeNS(namespace, "type"), "footnote")
   assert.match(doc.querySelector("style")?.textContent ?? "", /\.dala-translation-pair td\{width:50%;vertical-align:top/)
-  const reader = parse(await createReaderHtml(bytes))
+  const reader = parse(await readerHtml(bytes, { resizeImage: false }))
   const footnote = reader.querySelector("a.fnref")?.getAttribute("href")
   assert.match(footnote ? reader.getElementById(footnote.slice(1))?.textContent ?? "" : "", /Willkommen/)
 })

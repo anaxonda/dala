@@ -16,7 +16,7 @@ try {
     page.on('pageerror',error=>errors.push(error.message))
     await page.route('**/*', route=>{
       const url=new URL(route.request().url())
-      if(url.origin!=='https://dala.test'||!['/index.html','/app.js','/reader.js','/style.css'].includes(url.pathname)) return route.abort()
+      if(url.origin!=='https://dala.test'||!['/index.html','/app.js','/bitextual.js','/reader.js','/style.css'].includes(url.pathname)) return route.abort()
       return route.fulfill({path:'build/site'+url.pathname})
     })
     await page.goto('https://dala.test/index.html')

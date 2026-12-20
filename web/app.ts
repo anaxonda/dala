@@ -3,7 +3,7 @@ import type { ExtensionJob } from './extension-options.ts'
 import JSZip from 'jszip'
 import { extract } from './extract.ts'
 import { makeBook } from './epub.ts'
-import { createReaderHtml, READER_SCRIPT } from './vendor/reader.ts'
+import { bookReaderHtml } from './reader.ts'
 import { records, updateQueue, type Book } from './store.ts'
 import { bookmarklet, receive } from './bookmarklet.ts'
 import { discoverFeedLinks, extractWithContent } from './content.ts'
@@ -129,9 +129,9 @@ function render() {
     const title=document.createElement('span')
     title.textContent=book.title
     row.append(title,action('Read',async()=>{
-      const html=await createReaderHtml(book.bytes)
-      document.querySelector('iframe')!.srcdoc=html.replace('<html ', '<html data-book-id="'+book.id+'" ').replace('<script>'+READER_SCRIPT+'</script>','<script src="reader.js"></script>')
-      document.querySelector('dialog')!.showModal()
+      reader.srcdoc=await bookReaderHtml(book,extension)
+      reading=book
+      dialog.showModal()
     }),action('Save EPUB',async()=>download(book.bytes,book.title+'.epub')),action('Remove',async()=>{
       await records('books',book.id).catch(e=>{ if(persistent) throw e })
       books=books.filter(b=>b!==book)
@@ -452,11 +452,18 @@ $('open').onclick=()=>$('file').click()
 $('file').onchange=()=>{const f=$('file').files?.[0]; if(f) openFile(f).catch(report)}
 const dialog=document.querySelector('dialog')!
 const reader=document.querySelector('iframe')!
+let reading:Book | undefined
 reader.onload=()=>{
   const close=reader.contentDocument?.getElementById('close-reader')
   if(close) close.onclick=()=>dialog.close()
+  const save=reader.contentDocument?.getElementById('download-reader')
+  const book=reading
+  if(save && book) save.onclick=()=>download(book.bytes,book.title+'.epub')
 }
-dialog.onclose=()=>reader.removeAttribute('srcdoc')
+dialog.onclose=()=>{
+  reading=undefined
+  reader.removeAttribute('srcdoc')
+}
 $('export').onclick=async()=>{
   if(!books.length) return status('No saved books yet.')
   const zip=new JSZip()

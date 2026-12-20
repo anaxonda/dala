@@ -11,7 +11,7 @@ const serve=async(req,res)=>{
     return
   }
   const asset=path.startsWith('/media/marker')?'marker.png':'page.html'
-  const site=/^\/(index.html|app.js|capture.js|reader.js|style.css)$/.test(path)
+  const site=/^\/(index.html|app.js|capture.js|bitextual.js|reader.js|style.css)$/.test(path)
   const file=site?'build/site'+path:'../tests/fixtures/golden/generic/'+asset
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html')
   const body=await readFile(file)
@@ -184,6 +184,14 @@ try {
         assert.equal(await reader.locator('#breaks').isVisible(),false)
         assert.equal(await reader.locator('[data-layout]:visible').count(),0)
         assert.doesNotMatch(await reader.locator('.titlepage').innerText(),/\bUND\b/i)
+        assert.ok(await reader.locator('html').getAttribute('data-book-id'))
+        assert.equal(await reader.locator('.titlepage').getByRole('link',{name:'example.org',exact:true}).getAttribute('target'),'_blank')
+        await reader.getByRole('button',{name:'Text settings'}).click()
+        await reader.locator('#textset').waitFor()
+        await reader.getByRole('button',{name:'Text settings'}).click()
+        const saved=site.waitForEvent('download')
+        await reader.getByRole('button',{name:'Save EPUB',exact:true}).click()
+        assert.equal((await saved).suggestedFilename(),'Streams & rivers.epub')
         await reader.getByRole('link',{name:'HN Comments',exact:true}).last().click()
         await reader.getByRole('button',{name:'Close reader'}).click()
         await site.locator('dialog').waitFor({state:'hidden'})

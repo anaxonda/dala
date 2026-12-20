@@ -1,12 +1,31 @@
 import { build } from 'esbuild'
-import { mkdir, copyFile, writeFile } from 'node:fs/promises'
-import { READER_SCRIPT } from './vendor/reader-assets.ts'
+import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import JSZip from 'jszip'
+import { readerHtml } from './vendor/bitextual.js'
 
 const dir = 'build/site'
 await mkdir(dir,{recursive:true})
 await build({entryPoints:['app.ts','capture.ts'], bundle:true, outdir:dir, target:'es2022', minify:true})
-for (const file of ['index.html','style.css']) await copyFile(file,dir+'/'+file)
-await writeFile(dir+'/reader.js', READER_SCRIPT)
+await copyFile('style.css',dir+'/style.css')
+for (const file of ['bitextual.js','bitextual.js.LEGAL.txt']) await copyFile('vendor/'+file,dir+'/'+file)
+
+// The extension cannot run inline scripts. Generate the upstream script from
+// a tiny book and package it locally. The current pin does not export its CSP
+// hashes, so derive the website's script hash from the same source.
+const epub = new JSZip()
+epub.file('mimetype','application/epub+zip')
+epub.file('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+epub.file('book.opf','<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reader build</dc:title><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>')
+epub.file('chapter.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>A short book.</p></body></html>')
+const reader = await readerHtml(await epub.generateAsync({type:'uint8array'}),{resizeImage:false})
+const scripts = [...reader.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+if (scripts.length !== 1 || !scripts[0][1].trim()) throw Error('Expected one Bitextual reader script')
+const [,readerScript] = scripts[0]
+const hash = createHash('sha256').update(readerScript).digest('base64')
+const index = await readFile('index.html','utf8')
+await writeFile(dir+'/index.html',index.replace("script-src 'self'","script-src 'self' 'sha256-"+hash+"'"))
+await writeFile(dir+'/reader.js',readerScript)
 
 // Keep both the parser and the engine inside factories. A shell can inspect
 // describe() and install the bookmark without initializing a DOM or ZIP library.

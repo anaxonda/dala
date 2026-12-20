@@ -14,7 +14,7 @@ const commonLegacyFiles = [
     "popup.css", "queue-ui.js", "shared-forum.js"
 ];
 
-await Promise.all(["index.html", "app.js", "style.css", "reader.js"].map(file => readFile(new URL(file, site))));
+await Promise.all(["index.html", "app.js", "style.css", "bitextual.js", "reader.js"].map(file => readFile(new URL(file, site))));
 
 function replaceRequired(source, original, replacement) {
     if (!source.includes(original)) throw new Error(`Legacy extension entry point changed: ${original}`);
