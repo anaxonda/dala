@@ -1,3 +1,14 @@
+## 2026-12-20 · epub-tools pin and live reruns
+
+The shell can vendor **bfd90e3fde63c2ea880c958a5dbf59edfacf1acc**. Both [bundle files](bundle-api.md) on Pages match the local build exactly. Keep them together. No tag or master merge.
+
+| File | SHA-256 |
+| --- | --- |
+| [lib/dala.js](https://anaxonda.github.io/dala/lib/dala.js) | `68bdef0c574a79ad7f32dc022ff40b3487591df98432e43ea785d483aee6995d` |
+| [lib/capture.js](https://anaxonda.github.io/dala/lib/capture.js) | `3781713bf840ae4903be762fe811d898e4de717023df8168ef1b507c588b3fad` |
+
+The built ESM made and printed a recorded book in a headless Chromium window context and dedicated worker. Cross-origin shell, CSP fallback and worker media checks passed. Dala’s native 1,255-byte bookmark passed in Chromium, Firefox and WebKit. WebKit used the existing offline Playwright container. Chrome ZIP, unsigned Firefox XPI and installer ZIP passed archive checks. The live comparison now rejects challenge pages, empty Reddit threads and YouTube controls without transcripts. This pin supersedes 3208c4c after removing a Wikipedia donation dialog from translated content. Merge remains blocked on finished-file evidence.
+
 ## 2026-12-20 · Finished-file milestone
 
 Use terminal commands and headless tests only. Master defaults to opening a status page on startup. The first isolated servers triggered that behavior before the owner’s instruction. Subsequent starts use `--no-open`. No visible windows are needed. All test Chromium profiles are headless.
