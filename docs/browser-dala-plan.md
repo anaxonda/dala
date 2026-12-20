@@ -44,3 +44,9 @@ Download web pages as EPUBs **without the local Python server**:
 - Don't stop processes you didn't start. Port 8766 belongs to something else; use 8790+ for your servers.
 - Scratch files: `/tmp/dala-browser-scratch/` (create it).
 - Keep the user-facing text plain and clear; update readme.md for new features.
+
+## Disk space (important)
+The disk is nearly full: /home has about 15 GB free, and /tmp is a RAM disk with about 2.5 GB free. So:
+- Keep scratch small. Delete builds, caches, test outputs and downloaded browsers you no longer need. Don't keep several copies of node_modules or Playwright browsers: reuse the existing Chromium (/usr/bin/chromium) and Playwright Firefox in ~/.cache/ms-playwright. Don't pull new Docker images; `mcr.microsoft.com/playwright:v1.66.1-noble` is already there for WebKit.
+- Store recorded fixtures compactly (strip scripts and inline data, gzip large ones), aiming for under ~100 MB in total.
+- Check `df -h /home /tmp` before large steps, and stop and ask in docs/coordination.md if under 5 GB would remain.
