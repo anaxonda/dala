@@ -1,3 +1,7 @@
+## 2026-12-20 · Public deployment verified
+
+https://anaxonda.github.io/dala/ is live from afcd93e. The new Pages environment initially allowed only master. Added browser-engine as an allowed deployment branch and retried the failed deploy job in Actions run 50667493225. All four public files returned HTTP 200 and matched the tested local files byte for byte. The final Python run passed 472 tests, all 22 TypeScript tests passed, and all three ignored packages passed ZIP integrity checks. The branch remains separate from master. No tags, releases or store uploads.
+
 ## 2026-12-20 · Phase 4 browser tests
 
 Separate article and app origins passed bookmarklet handoff, two-page bundling with an embedded image, queue order after reload, reader opening and ZIP export and import at 390 and 1280 pixels in Chromium, Firefox and WebKit. WebKit used the existing offline container. Both rebuilt extensions passed again. GitHub Pages was previously disabled. Enabled workflow deployment and will verify the public files. Translation uses mocked tests.
