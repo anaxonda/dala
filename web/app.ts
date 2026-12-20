@@ -1,8 +1,9 @@
+import type { ExtensionJob } from './extension-options.ts'
 import JSZip from 'jszip'
 import { extract } from './extract.ts'
 import { makeBook } from './epub.ts'
 import { createReaderHtml, READER_SCRIPT } from './vendor/reader.ts'
-import { records, type Book } from './store.ts'
+import { records, updateQueue, type Book } from './store.ts'
 import { bookmarklet, receive } from './bookmarklet.ts'
 import { translate } from './translate.ts'
 import type { Capture, Article } from './types.ts'
@@ -17,6 +18,8 @@ const network = (url:string)=>{
 }
 type Queued = Capture & { added?:number, article?:Article, missingLinkedArticle?:string }
 let queue:Queued[] = [], books:Book[] = []
+const selected = new Set<string>()
+let editing: Set<string> | undefined
 let persistent = true
 const channel = typeof BroadcastChannel==='function' ? new BroadcastChannel('dala') : undefined
 
@@ -43,7 +46,15 @@ function omission(count:number) {
 function needsCapture(page:Queued) {
   return !page.html && !page.article
 }
+function renderSelection() {
+  const count=queue.filter(page=>selected.has(page.url)).length
+  $('select-all').checked=count>0 && count===queue.length
+  $('select-all').indeterminate=count>0 && count<queue.length
+  $('delete-selected').disabled=count===0
+}
 function render() {
+  const currentUrls=new Set(queue.map(page=>page.url))
+  for(const url of selected) if(!currentUrls.has(url)) selected.delete(url)
   $('queue').replaceChildren(...queue.map(page=>{
     const row=document.createElement('li')
     const link=document.createElement('a')
@@ -57,14 +68,18 @@ function render() {
     const source=document.createElement('div')
     source.className='queue-source'
     source.append(state,link)
-    const remove=action('Remove',async()=>{
-      await records('queue',page.url).catch(e=>{ if(persistent) throw e })
-      queue=queue.filter(p=>p!==page)
-      if(persistent) channel?.postMessage('queue')
-      render()
-    })
+    const select=document.createElement('input')
+    select.type='checkbox'
+    select.checked=selected.has(page.url)
+    select.setAttribute('aria-label','Select '+page.url)
+    select.onchange=()=>{
+      if(select.checked) selected.add(page.url)
+      else selected.delete(page.url)
+      renderSelection()
+    }
+    const remove=action('Remove',()=>editQueue(()=>removeQueued([page.url])))
     remove.setAttribute('aria-label','Remove '+page.url+' from the queue')
-    row.append(source,remove)
+    row.append(select,source,remove)
     if(page.missing && page.missing>0){
       const warning=document.createElement('small')
       warning.textContent=omission(page.missing)+(extension?'. Try reloading the article.':'. Try adding this page with the extension.')
@@ -84,6 +99,8 @@ function render() {
     }
     return row
   }))
+  $('queue-tools').hidden=!queue.length
+  renderSelection()
   const needsChecklist=queue.some(needsCapture)
   $('checklist-help').hidden=!needsChecklist
   if(needsChecklist) $('queue').setAttribute('aria-describedby','checklist-help')
@@ -134,34 +151,105 @@ async function save(title:string,bytes:ArrayBuffer) {
   books.unshift(book)
   render()
 }
-async function addLinks(){
-  const urls=new Set($('links').value.trim().split(/\s+/).filter(Boolean).map(raw=>{
+function readLinks(field:HTMLInputElement) {
+  return new Set(field.value.trim().split(/\s+/).filter(Boolean).map(raw=>{
     try {
       const url=new URL(raw)
       if(['http:','https:'].includes(url.protocol) && !url.username && !url.password) return url.href
     } catch { /* Report the invalid entry below. */ }
-    $('links').setAttribute('aria-invalid','true')
-    $('links').focus()
+    field.setAttribute('aria-invalid','true')
+    field.focus()
     throw Error('Enter a full HTTP or HTTPS link for '+raw+'.')
   }))
+}
+
+async function prepareLink(href:string):Promise<Queued> {
+  const url=new URL(href)
+  const page:Queued={url:href}
+  if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
+    try { page.article=await extract(page,network) }
+    catch { /* Keep a checklist entry so the user can add the rendered page. */ }
+  } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
+    try {
+      const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
+      if(res.ok) page.html=await res.text()
+    } catch { /* A failed fetch still belongs in the checklist. */ }
+  }
+  return page
+}
+
+async function addLinks(){
+  const urls=readLinks($('links'))
   for(const href of urls){
     if(queue.some(page=>page.url===href && !needsCapture(page))) continue
-    const url=new URL(href)
-    const page:Queued={url:url.href}
-    if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
-      try { page.article=await extract(page,network) }
-      catch { /* Keep a checklist entry so the user can add the rendered page. */ }
-    } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
-      try {
-        const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
-        if(res.ok) page.html=await res.text()
-      } catch { /* A failed fetch still belongs in the checklist. */ }
-    }
-    await add(page)
+    await add(await prepareLink(href))
   }
   $('links').value=''
   if(urls.size) status(queue.some(needsCapture)?'Check the queue for pages that need capture.':'Pages added.')
 }
+
+async function changeQueue(remove:string[], put:Queued[] = []) {
+  await updateQueue(remove,persistent?put:[]).catch(error=>{ if(persistent) throw error })
+  const removed=new Set(remove)
+  const retained=queue.filter(page=>!removed.has(page.url))
+  const retainedUrls=new Set(retained.map(page=>page.url))
+  queue=[...retained,...put.filter(page=>!retainedUrls.has(page.url))]
+  channel?.postMessage('queue')
+  render()
+}
+
+async function removeQueued(urls:string[]) {
+  await changeQueue(urls)
+  status(queue.length ? 'Pages removed.' : 'Queue cleared.')
+  if(!queue.length) $('links').focus()
+}
+
+function editQueue(run:()=>Promise<void>) {
+  if(!$('add').disabled) return queueAction(run)
+  return Promise.resolve()
+}
+
+function showQueueEditor(open:boolean) {
+  editing=open?new Set(queue.map(page=>page.url)):undefined
+  $('edit-links').hidden=!open
+  $('edit-links-button').setAttribute('aria-expanded',String(open))
+  if(editing){
+    $('queue-urls').removeAttribute('aria-invalid')
+    $('queue-urls').value=[...editing].join('\n')
+    $('queue-urls').focus()
+  }else if(queue.length) $('edit-links-button').focus()
+  else $('links').focus()
+}
+
+$('select-all').onchange=()=>{
+  selected.clear()
+  if($('select-all').checked) for(const page of queue) selected.add(page.url)
+  for(const checkbox of document.querySelectorAll<HTMLInputElement>('#queue input[type="checkbox"]')){
+    checkbox.checked=$('select-all').checked
+  }
+  renderSelection()
+}
+$('delete-selected').onclick=()=>editQueue(()=>removeQueued([...selected]))
+$('clear-queue').onclick=()=>editQueue(()=>removeQueued(queue.map(page=>page.url)))
+$('edit-links-button').onclick=()=>showQueueEditor(!editing)
+$('cancel-links').onclick=()=>showQueueEditor(false)
+$('queue-urls').oninput=()=>$('queue-urls').removeAttribute('aria-invalid')
+$('save-links').onclick=()=>editQueue(async()=>{
+  if(!editing) return
+  const urls=readLinks($('queue-urls'))
+  const remove=[...editing].filter(url=>!urls.has(url))
+  const put:Queued[]=[]
+  for(const url of urls){
+    if(!queue.some(page=>page.url===url)){
+      const page=await prepareLink(url)
+      page.added=Date.now()
+      put.push(page)
+    }
+  }
+  await changeQueue(remove,put.filter(page=>!queue.some(existing=>existing.url===page.url)))
+  showQueueEditor(false)
+  status('Queue updated.')
+})
 
 async function queueAction(run:()=>Promise<void>) {
   $('add').disabled=$('download').disabled=$('links').readOnly=true
@@ -176,7 +264,7 @@ async function queueAction(run:()=>Promise<void>) {
 
 async function convert(pages:Queued[]) {
   if(!pages.length) throw Error('Add pages to the queue first.')
-  if(pages.some(needsCapture)) throw Error('Open and add the pages marked “Needs capture” before downloading.')
+  if(!extension && pages.some(needsCapture)) throw Error('Open and add the pages marked “Needs capture” before downloading.')
   const provider=$('translation').value
   const language=$('language').value
   const chapters=[]
@@ -187,7 +275,7 @@ async function convert(pages:Queued[]) {
     chapters.push({article,page})
   }
   const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
-  const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
+  const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:undefined)
   download(bytes,title+'.epub')
   for(const [index,page] of pages.entries()){
     const row=queue.find(q=>q.url===page.url && q.added===page.added)
@@ -215,7 +303,13 @@ async function openFile(file:File) {
 }
 $('open').onclick=()=>$('file').click()
 $('file').onchange=()=>{const f=$('file').files?.[0]; if(f) openFile(f).catch(report)}
-$('close').onclick=()=>document.querySelector('dialog')!.close()
+const dialog=document.querySelector('dialog')!
+const reader=document.querySelector('iframe')!
+reader.onload=()=>{
+  const close=reader.contentDocument?.getElementById('close-reader')
+  if(close) close.onclick=()=>dialog.close()
+}
+dialog.onclose=()=>reader.removeAttribute('srcdoc')
 $('export').onclick=async()=>{
   if(!books.length) return status('No saved books yet.')
   const zip=new JSZip()
@@ -290,8 +384,14 @@ async function start(){
   const storage=api.storage.local
   const value=(await storage.get(key))[key]
   if(!value) throw Error('Page capture expired. Add the page again.')
-  const pages:Capture[]=Array.isArray(value)?value:[value]
-  for(const p of pages) await add(p)
+  const job:ExtensionJob|undefined='captures' in value?value:undefined
+  const incoming=job?.captures ?? value
+  const pages:Queued[]=Array.isArray(incoming)?incoming:[incoming]
+  if(job?.title) $('title').value=job.title
+  for(const p of pages) {
+    if(!p.html && !params.has('download')) Object.assign(p,await prepareLink(p.url))
+    await add(p)
+  }
   await storage.remove(key)
   history.replaceState(null,'',location.pathname)
   if(params.has('download')) await queueAction(()=>convert(pages))

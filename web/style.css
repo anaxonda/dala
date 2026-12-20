@@ -10,6 +10,7 @@ main{margin:3rem auto 6rem}
 h1,h2{font:normal 2rem/1.1 Georgia,serif;margin:0 0 1rem}
 h1{font-size:clamp(2.4rem,7vw,3.7rem);letter-spacing:-.035em}
 section,main>details{margin:1rem 0;padding:clamp(1rem,4vw,1.6rem);background:#fffef9;border:1px solid var(--line);border-radius:14px}
+#queue-panel{border:0;background:transparent;padding:0}
 button,input,textarea,select,#bookmark{padding:.72rem .9rem;font:inherit;border-radius:8px;max-width:100%;border:1px solid #b8c9bf;background:white}
 button,#bookmark{font-weight:600;cursor:pointer;background:var(--green);color:white;border:0;font-size:.92rem;display:inline-block;text-decoration:none}
 button:hover,#bookmark:hover{filter:brightness(.9)}
@@ -23,13 +24,17 @@ ul,ol{padding:0}
 li{padding:.7rem 0;border-bottom:1px solid var(--line);gap:.6rem}
 li span,li a,.row input{flex:1;min-width:8rem;overflow-wrap:anywhere}
 #queue li{justify-content:space-between}
+#queue li input,.queue-tools input{accent-color:var(--green)}
 .queue-source{flex:1;min-width:min(100%,12rem)}
 .queue-state{display:block;font-size:.85rem;font-weight:600}
 #queue small{flex-basis:100%;overflow-wrap:anywhere}
+.queue-tools:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+.queue-tools button,#queue button{padding:.45rem .65rem}
+#edit-links{margin:.75rem 0}
 #status:not(:empty){margin-top:1rem;padding:1rem;background:#e2ebdf;border-left:4px solid var(--green);overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--green);outline-offset:3px}
 dialog{width:100%;height:100%;max-height:100%;max-width:100%;border:0;padding:0}
-iframe{display:block;width:100%;height:calc(100% - 3.2rem);border:0}
+iframe{display:block;width:100%;height:100%;border:0}
 @media(max-width:480px){header,nav{gap:.6rem;font-size:.92rem}main{margin-top:2rem}.row>*{width:100%}}
 #install details{margin:.8rem 0}
 #install ol{padding-left:1.4rem}

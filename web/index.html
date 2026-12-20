@@ -9,23 +9,36 @@
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><strong>◫ Dala</strong><nav><a href="#install" id="install-link">Install bookmarklet</a><a href="#library">My books</a><a href="#settings">Settings</a></nav></header>
+<header><strong>Dala</strong><nav><a href="#install" id="install-link">Set up Add to Dala</a><a href="#library">My books</a><a href="#settings">Options</a></nav></header>
 <main>
 <h1>Reading queue</h1>
-<p id="hint">Add pages with the bookmarklet or paste links below.</p>
-<section aria-label="Queue">
+<p id="hint">Paste links below or add pages from your bookmarks.</p>
+<section id="queue-panel" aria-label="Queue">
 <label for="links">Page links</label>
 <textarea rows="3" id="links" placeholder="One URL per line"></textarea>
-<button id="add">Add links</button>
+<button id="add" class="secondary">Add links</button>
+<div class="queue-tools" id="queue-tools" hidden>
+<label><input type="checkbox" id="select-all"> Select all</label>
+<button class="secondary" id="delete-selected" disabled>Delete selected</button>
+<button class="secondary" id="clear-queue">Clear queue</button>
+<button class="secondary" id="edit-links-button" aria-expanded="false" aria-controls="edit-links">Edit links</button>
+</div>
+<div id="edit-links" hidden>
+<label for="queue-urls">Queue links</label>
+<textarea id="queue-urls" rows="5" placeholder="One link per line"></textarea>
+<button class="secondary" id="save-links">Save changes</button>
+<button class="secondary" id="cancel-links">Cancel</button>
+</div>
 <ol id="queue" aria-label="Pages in the queue" role="list"></ol>
-<p id="checklist-help" hidden>Some sites block Dala from fetching pages across origins (CORS). Open each page marked “Needs capture” and run <a href="#install">Add to Dala</a> from your bookmarks. You can also paste your links into the Dala extension to fetch them directly.</p>
+<p id="checklist-help" hidden>Some sites block automatic downloads (CORS). Open each page marked “Needs capture” and choose <a href="#install">Add to Dala</a> from your bookmarks. You can also paste your links into the Dala extension.</p>
 <div class="row"><input id="title" aria-label="Book title" placeholder="Book title (optional)"><button id="download">Download EPUB</button></div>
 <div id="status" role="status" aria-live="polite"></div>
+<!-- job-controls -->
 </section>
 <details id="settings">
-<summary>Settings</summary>
-<label><input type="checkbox" checked id="persist"> Keep queue and new books on this device</label>
-<p>Turn this off to keep new pages in this tab only. Existing books stay in My books.</p>
+<summary>Options</summary>
+<label><input type="checkbox" checked id="persist"> Save my queue and books in this browser</label>
+<p>With this off, closing the tab clears new pages and books.</p>
 <label for="translation">Translation</label>
 <select id="translation"><option value="">Keep original</option><option value="google">Google Translate</option><option>OpenRouter</option><option>OpenAI</option><option>Local</option></select>
 <div id="languages" hidden>
@@ -43,8 +56,8 @@
 <input type="file" id="file" accept=".zip,.epub" hidden>
 </section>
 <section id="install">
-<h2>Add pages from your browser</h2>
-<p>Run Add to Dala while viewing an article to send the page and available images to your reading queue.</p>
+<h2>Set up Add to Dala</h2>
+<p>Choose Add to Dala from your bookmarks while reading a page to add it to the queue.</p>
 <details open>
 <summary>Desktop</summary>
 <p>Show your browser’s bookmarks bar and drag this button onto it.</p>
@@ -76,5 +89,5 @@
 </details>
 </section>
 </main>
-<dialog><button id="close">Close reader</button><iframe title="Book reader"></iframe></dialog>
+<dialog aria-label="Book reader"><iframe title="Book reader"></iframe></dialog>
 </body></html>

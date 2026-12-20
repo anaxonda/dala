@@ -43,6 +43,12 @@ const LOOKUP_CSS = String.raw`
 body.define-on .src,body.define-on .tgt,body.define-on .solo{cursor:help}
 @media (max-width:600px){#lk{position:fixed;left:8px!important;right:8px;bottom:8px;top:auto!important;width:auto;max-width:none;max-height:50vh;overflow:auto}}
 @media print{#lk,#lkset{display:none}}
+/* a book without translations: one column, no layout choices */
+html[data-plain] .pair{display:block;max-width:var(--measure);margin-left:auto;margin-right:auto;padding-left:0;padding-right:0}
+html[data-plain] .pair:hover{background:transparent}
+html[data-plain] .tgt.none{display:none}
+html[data-plain] body.layout-side .src{font-size:inherit;line-height:inherit}
+html[data-plain] .bar .seg[aria-label=Layout],html[data-plain] #breaks{display:none}
 `;
 
 const LOOKUP_SCRIPT = String.raw`(function(){
@@ -50,13 +56,16 @@ var d=document,b=d.body,root=d.documentElement;
 function sget(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function sset(k,v){try{if(v==null||v==="")localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
 var P="bitextual-reader:";
-var SRC=root.getAttribute("data-source-language")||"",TGT=root.getAttribute("data-target-language")||"English";
+var SRC=root.getAttribute("data-source-language")||"",TGT=root.getAttribute("data-target-language")||"";
 var WIKI={fra:"fr",fre:"fr",spa:"es",eng:"en",deu:"de",ger:"de",ita:"it",por:"pt",nld:"nl",dut:"nl",rus:"ru",jpn:"ja",cmn:"zh",zho:"zh",chi:"zh",tur:"tr",pol:"pl",swe:"sv",cat:"ca",lat:"la",dan:"da",nor:"no",nob:"nb",fin:"fi",ces:"cs",cze:"cs",ell:"el",gre:"el",hun:"hu",ron:"ro",rum:"ro",ukr:"uk",ara:"ar",heb:"he",kor:"ko"};
 function wikiLang(code){code=(code||"").toLowerCase().split("-")[0];return WIKI[code]||code.slice(0,2)}
+// The reader's language: the translation's, or for a book without one, the browser's.
+var TL=wikiLang(root.getAttribute("data-target-code")||"")||wikiLang(navigator.language||"en")||"en";
+if(!TGT){try{TGT=new Intl.DisplayNames(["en"],{type:"language"}).of(TL)||""}catch(e){}TGT=TGT||"English"}
 var WORDCH=/[\p{L}\p{M}'’\-]/u;
 
 // ---- settings: off by default; the key is the website's when it is remembered
-var cfg={define:sget(P+"define")==="1",source:sget(P+"source")||"wiktionary",selections:sget(P+"selections")!=="0",
+var cfg={define:sget(P+"define")==="1",source:sget(P+"source")||"wiktionary",selections:sget(P+"selections")!=="0",google:sget(P+"google")==="1",
  provider:sget(P+"provider")||"openrouter",model:sget(P+"model")||"",base:sget(P+"base")||"http://localhost:11434/v1"};
 var memKey={};
 function keyFor(p){return memKey[p]||sget("bitextual-epub:key:"+p)||""}
@@ -114,12 +123,15 @@ window.bitextualLookup={wiktionary:wiktionary};
 // from about 2.4 s to 0.5 s, with answers as good. A model that insists on
 // reasoning gets the request again without the setting.
 var noReasoning={};
+// A failed fetch says only "NetworkError…"; say what couldn't be reached.
+function unreachable(){return cfg.provider==="local"?"Couldn’t reach your local model at "+cfg.base+". Is it running, and does it allow requests from this page?":"Couldn’t reach "+(cfg.provider==="openai"?"OpenAI":"OpenRouter")+". Check your connection (or an ad or script blocker), then try again."}
 function stream(messages,maxTokens,onText){
  var key=keyFor(cfg.provider),headers={"Content-Type":"application/json"};if(cfg.provider!=="local")headers.Authorization="Bearer "+key;
  if(cfg.provider==="openrouter")headers["X-Title"]="bitextual-epub reader";
  var body={model:modelName(),messages:messages,stream:true,max_tokens:maxTokens,temperature:0.2},id=cfg.provider+":"+modelName();
  if(noReasoning[id]!==false){if(cfg.provider==="openrouter")body.reasoning={enabled:false};else if(cfg.provider==="openai")body.reasoning_effort="none"}
  return fetch(endpoint(),{method:"POST",headers:headers,body:JSON.stringify(body)})
+ .catch(function(){throw new Error(unreachable())})
  .then(function(res){if(!res.ok&&res.status===400&&(body.reasoning||body.reasoning_effort))return res.clone().text().then(function(t){if(/reason/i.test(t)){noReasoning[id]=false;return stream(messages,maxTokens,onText).then(function(x){return {done:x}})}return res});return res})
  .then(function(res){if(res&&res.done!==undefined)return res.done;if(!res.ok)return res.text().then(function(t){var m="";try{m=JSON.parse(t).error.message}catch(e){m=t.slice(0,160)}
    throw new Error(res.status===401?"The API key was refused.":res.status===402?"The API key is out of credit.":m||("HTTP "+res.status))});
@@ -133,6 +145,16 @@ function inContext(word,sentence,lang,onText){var k="m:"+modelName()+":"+lang+":
  return stream([{role:"system",content:"You are a concise bilingual dictionary for someone reading "+(name||"a")+" book. Answer in "+TGT+". No preamble."},
   {role:"user",content:"Word: "+word+"\nSentence: "+sentence+"\n\nOne line: the base form and part of speech in brackets, a colon, then what the word means in this sentence, in a few words. If it is part of an idiom, give the idiom's meaning."}],120,onText)
  .then(function(t){keep(k,t.trim());return t})}
+
+// ---- Google Translate's free endpoint, for a passage with no translation
+// when no model is set; only once the reader has asked for it.
+function google(text){var k="g:"+TL+":"+text,c=cached(k);if(c!==undefined)return Promise.resolve(c);
+ return once(k,function(){return fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="+encodeURIComponent(TL)+"&dt=t&q="+encodeURIComponent(text))
+  .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})
+  .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");keep(k,t);return t})})}
+function googleInto(ai,text,rect){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
+ var more=el("button","link","Set a model in ⚙ to have passages explained too");more.onclick=function(){openSettings()};
+ google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect)}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
 
 // ---- the popup
 var lk=null,lkFor=null,hideTimer=null;
@@ -212,7 +234,11 @@ function showSelection(sel){var r=sel.getRangeAt(0),text=sel.toString().replace(
  if(otherText){pop.appendChild(el("div","lbl",isSrc?(pair.querySelector(".tgt.mt")?"Machine translation of the paragraph":"Published translation"):"Original"));pub=el("div","pub");pop.appendChild(pub);
   var srcText=box.textContent.replace(/\s+/g," "),at=srcText.indexOf(text);var m=approxMatch(srcText,at<0?0:at,otherText,text);markIn(pub,otherText,m.start,m.end,"approx");scrollMark(pub)}
  var ai=el("div","ai");pop.appendChild(ai);
- if(!cfg.selections){}else if(!modelReady()){var btn=el("button","link","Translate and explain with a model…");btn.onclick=function(){openSettings()};ai.appendChild(btn)}
+ if(!cfg.selections){}else if(!modelReady()&&!otherText){
+  // no translation here and no model: Google's free translation, once asked for
+  if(cfg.google)googleInto(ai,text,rect);else{var gb=el("button","link","Translate with Google (free)");gb.onclick=function(){cfg.google=true;sset(P+"google","1");googleInto(ai,text,rect)};ai.appendChild(gb);
+   ai.appendChild(el("div","muted","or set a model in ⚙ to translate and explain passages"))}}
+ else if(!modelReady()){var btn=el("button","link","Translate and explain with a model…");btn.onclick=function(){openSettings()};ai.appendChild(btn)}
  else{ai.appendChild(el("div","lbl","Translation"));var tr=el("div",null,"…");ai.appendChild(tr);var notes=el("div","muted");ai.appendChild(notes);
   var ctx=(isSrc?box:other||box).textContent.replace(/\s+/g," ").trim().slice(0,1600);
   var k="s:"+modelName()+":"+text+":"+ctx.length,c=cached(k);
@@ -241,15 +267,17 @@ function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("
  '<p class="muted">Definitions come from Wiktionary (free).</p>'+
  '<label><input type="checkbox" id="lkctx"> Add the meaning in this sentence, from a model (about $0.0001 a word)</label>'+
  '<label><input type="checkbox" id="lksel"> Translate and explain selected passages with the model ($0.0001–0.001 each)</label>'+
+ '<label><input type="checkbox" id="lkgoog"> Without a model, translate passages that have no translation with Google Translate (free)</label>'+
  '<label>Provider<select id="lkprov"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="local">Local server</option></select></label>'+
  '<label>Model<input type="text" id="lkmodel" spellcheck="false"></label>'+
  '<label id="lkbaserow">Server address<input type="text" id="lkbase" spellcheck="false"></label>'+
  '<label id="lkkeyrow">API key<input type="password" id="lkkey" autocomplete="off" spellcheck="false" placeholder="Paste a key"></label>'+
  '<label class="row" id="lkremrow"><input type="checkbox" id="lkrem"> Remember the key in this browser</label>'+
- '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary and the provider you choose, straight from this page.</p>'+
+ '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, if turned on, Google Translate, straight from this page.</p>'+
  '<button type="button" class="link" id="lkclose">Close</button>';
  b.appendChild(setPanel);var q=function(id){return setPanel.querySelector("#"+id)};
  q("lkctx").checked=cfg.source==="model";q("lkctx").onchange=function(){cfg.source=q("lkctx").checked?"model":"wiktionary";sset(P+"source",cfg.source);refresh()};
+ q("lkgoog").checked=cfg.google;q("lkgoog").onchange=function(){cfg.google=q("lkgoog").checked;sset(P+"google",cfg.google?"1":null)};
  q("lksel").checked=cfg.selections;q("lksel").onchange=function(){cfg.selections=q("lksel").checked;sset(P+"selections",cfg.selections?"1":"0")};
  q("lkprov").value=cfg.provider;q("lkprov").onchange=function(){cfg.provider=q("lkprov").value;sset(P+"provider",cfg.provider);q("lkmodel").value=cfg.model||"";refresh()};
  q("lkmodel").value=cfg.model;q("lkmodel").oninput=function(){cfg.model=q("lkmodel").value.trim();sset(P+"model",cfg.model);refresh()};

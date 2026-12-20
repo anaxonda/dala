@@ -88,7 +88,7 @@ const BLOCK_TAGS = new Set([
 ]);
 const MAX_IMAGE_BYTES = 1_500_000;
 
-const SITE = "https://anaxonda.github.io/bitextual-epub/";
+const SITE = "https://anaxonda.github.io/dala/";
 
 // Long books: paragraphs go in blocks of BLOCK_SIZE, and the browser lays out
 // a block only when it's scrolled near (content-visibility). A block's height
@@ -129,11 +129,24 @@ async function createReaderHtml(
 	const meta = (tag: string) =>
 		(opf.getElementsByTagName(tag)[0]?.textContent ?? "").trim();
 	const title = meta("dc:title") || "Book";
-	const author = meta("dc:creator");
-	const sourceLang = meta("dc:language");
+	const author = Array.from(opf.getElementsByTagName("dc:creator"))
+		.map(node => node.textContent?.trim()).filter(Boolean).join(", ");
+	const sourceLang = /^(und|mul|zxx)$/i.test(meta("dc:language")) ? "" : meta("dc:language");
+	const sources = new Set<string>();
+	function addSource(href: string) {
+		try {
+			const url = new URL(href);
+			if (/^https?:$/.test(url.protocol) && !url.username && !url.password) sources.add(url.href);
+		} catch { /* Unusable source metadata. */ }
+	}
+	for (const source of Array.from(opf.getElementsByTagName("dc:source"))) addSource(source.textContent || "");
+	const modified = Array.from(opf.getElementsByTagName("meta"))
+		.find(node => node.getAttribute("property") === "dcterms:modified")?.textContent;
+	let saved = "";
 
 	const manifest = new Map<string, { href: string; type: string }>();
 	for (const item of Array.from(opf.getElementsByTagName("item"))) {
+		if (item.getAttribute("properties")?.split(/\s+/).includes("nav")) continue;
 		manifest.set(item.getAttribute("id") ?? "", {
 			href: resolve(opfPath, item.getAttribute("href") ?? ""),
 			type: item.getAttribute("media-type") ?? "",
@@ -216,6 +229,16 @@ async function createReaderHtml(
 		if (!body) {
 			continue;
 		}
+		// Python EPUBs keep their original sources and capture date in the chapter.
+		for (const node of Array.from(body.getElementsByTagName("*"))) {
+			const classes = (node.getAttribute("class") || "").split(/\s+/);
+			if (classes.includes("nav-btn") && classes.includes("ghost")) node.parentNode?.removeChild(node);
+			if (classes.includes("post-meta")) {
+				for (const a of Array.from(node.getElementsByTagName("a"))) addSource(a.getAttribute("href") || "");
+			}
+			if (!saved && classes.includes("dala-saved-meta")) saved = (node.textContent || "").replace(/^Saved:\s*/i, "");
+			if (node.tagName === "a" && node.textContent?.trim() === "Source") addSource(node.getAttribute("href") || "");
+		}
 		pending.push(path);
 		const ctx: LinkContext = { base: path, keys: links };
 		const entriesHere = toc.filter((entry) => entry.path === path);
@@ -277,10 +300,20 @@ async function createReaderHtml(
 				});
 				return;
 			}
+			if (
+				BLOCK_TAGS.has(tag) &&
+				!hasBlockChild(element) &&
+				!/^h[1-6]$/.test(tag) &&
+				hasDoubleBreak(element)
+			) {
+				// several paragraphs in one, parted by <br/><br/>
+				walk(element, footnote);
+				return;
+			}
 			if (BLOCK_TAGS.has(tag) && !hasBlockChild(element)) {
 				pushImages(element, path);
 				idsWithin(element, path);
-				const html = inlineHtml(element, undefined, ctx);
+				const html = trimBreaks(inlineHtml(element, undefined, ctx));
 				if (html.replace(/<[^>]+>/g, "").trim()) {
 					push({
 						kind: "text",
@@ -291,9 +324,105 @@ async function createReaderHtml(
 				}
 				return;
 			}
-			for (let child = element.firstChild; child; child = child.nextSibling) {
-				visit(child, footnote);
+			walk(element, footnote);
+		};
+		// The children of a container, in order. Text written straight into
+		// a container (a <div>, <blockquote> or <body> rather than a <p>), as
+		// some converters do, often as spans parted by <br/><br/>, is not
+		// lost: each run of it between blocks, and each part of a run between
+		// double line breaks, is a paragraph.
+		const walk = (parent: Element, footnote: boolean) => {
+			let run: Node[] = [];
+			for (let child = parent.firstChild; child; child = child.nextSibling) {
+				if (isInlineNode(child)) {
+					run.push(child);
+				} else {
+					paragraphsOf(run, footnote);
+					run = [];
+					visit(child, footnote);
+				}
 			}
+			paragraphsOf(run, footnote);
+		};
+		const paragraphsOf = (run: Node[], footnote: boolean) => {
+			const groups: Node[][] = [[]];
+			let breaks: Node[] = [];
+			for (const node of run) {
+				const group = groups.at(-1) as Node[];
+				if (isBr(node) || (breaks.length > 0 && isBlank(node))) {
+					breaks.push(node);
+					continue;
+				}
+				if (breaks.filter(isBr).length >= 2) {
+					groups.push([node]);
+				} else {
+					group.push(...breaks, node);
+				}
+				breaks = [];
+			}
+			for (const group of groups) {
+				paragraph(group, footnote);
+			}
+		};
+		const paragraph = (group: Node[], footnote: boolean) => {
+			if (!group.some((node) => (node.textContent ?? "").trim())) {
+				// no text: anchors and images only, as before
+				for (const node of group) {
+					visit(node, footnote);
+				}
+				return;
+			}
+			const elements = group.filter(
+				(node): node is Element => node.nodeType === 1,
+			);
+			for (const element of elements) {
+				for (const inner of [
+					element,
+					...Array.from(element.getElementsByTagName("*")),
+				]) {
+					const id = inner.getAttribute("id");
+					const entry = id ? byFragment.get(id) : undefined;
+					if (entry) {
+						startSection(entry);
+						byFragment.delete(id ?? "");
+					}
+					if (id) {
+						pending.push(`${path}#${id}`);
+					}
+				}
+				pushImages(element, path);
+			}
+			const ref = elements
+				.map((element) =>
+					(element.getAttribute("class") ?? "").includes("bitextual-note-ref")
+						? element
+						: noteRef(element),
+				)
+				.find(Boolean);
+			const html = trimBreaks(inlineNodesHtml(group, ref, ctx));
+			if (!html.replace(/<[^>]+>/g, "").trim()) {
+				return;
+			}
+			if (ref) {
+				const [file = "", fragment = ""] = (
+					ref.getAttribute("href") ?? ""
+				).split("#");
+				const note = notes.get(`${resolve(path, file)}#${fragment}`);
+				if (note) {
+					targetLang ||= note.lang;
+					machine ||= note.machine;
+				}
+				push({
+					kind: "pair",
+					source: html,
+					target: note?.html ?? "",
+					machine: note?.machine ?? false,
+					tag: "p",
+					footnote,
+				});
+				return;
+			}
+			push({ kind: "text", html, tag: "p", footnote });
 		};
 		const pushImages = (element: Element, base: string) => {
 			for (const img of [
@@ -310,9 +439,7 @@ async function createReaderHtml(
 				}
 			}
 		};
-		for (let child = body.firstChild; child; child = child.nextSibling) {
-			visit(child);
-		}
+		walk(body, false);
 	}
 
 	withoutGutenbergBoilerplate(sections);
@@ -327,9 +454,34 @@ async function createReaderHtml(
 		}
 	}
 	const finalSections =
-		kept.length > 1 ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
+		kept.length > 1 || kept[0]?.title ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
 	await embedImages(finalSections, zip);
+	// A book without translations (any EPUB): its paragraphs are written as
+	// pairs with no translation, so the reader keeps the place in it, and
+	// the page is laid out for one language.
+	const plainBook = !finalSections.some((section) =>
+		section.blocks.some((block) => block.kind === "pair" && block.target),
+	);
+	if (plainBook) {
+		for (const section of finalSections) {
+			section.blocks = section.blocks.map((block) =>
+				block.kind === "text" && block.tag === "p" && !block.footnote
+					? {
+							kind: "pair",
+							source: block.html,
+							target: "",
+							machine: false,
+							tag: "p",
+							...(block.anchors ? { anchors: block.anchors } : {}),
+						}
+					: block,
+			);
+		}
+	}
 	return renderHtml({
+		plain: plainBook,
+		sources: [...sources],
+		saved: saved || (modified || "").replace(/T(\d\d:\d\d).*Z$/, " $1 UTC"),
 		title,
 		author,
 		sourceLang,
@@ -416,6 +568,57 @@ function noteRef(element: Element): Element | undefined {
 	return undefined;
 }
 
+function isBr(node: Node): boolean {
+	return (
+		node.nodeType === 1 && (node as Element).tagName.toLowerCase() === "br"
+	);
+}
+
+/** Line breaks at a paragraph's start or end only add space. */
+function trimBreaks(html: string): string {
+	return html.replace(/^(?:<br>)+|(?:<br>)+$/g, "");
+}
+
+function hasDoubleBreak(element: Element): boolean {
+	let breaks = 0;
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (isBr(child)) {
+			breaks += 1;
+			if (breaks >= 2) {
+				return true;
+			}
+		} else if (!isBlank(child)) {
+			breaks = 0;
+		}
+	}
+	return false;
+}
+
+function isBlank(node: Node): boolean {
+	return (
+		(node.nodeType === 3 || node.nodeType === 4) &&
+		!(node.nodeValue ?? "").trim()
+	);
+}
+
+/** Text, or an inline element holding no blocks: part of a paragraph. */
+function isInlineNode(node: Node): boolean {
+	if (node.nodeType === 3 || node.nodeType === 4) {
+		return true;
+	}
+	if (node.nodeType !== 1) {
+		return false;
+	}
+	const element = node as Element;
+	const tag = element.tagName.toLowerCase();
+	return (
+		(INLINE_TAGS.has(tag) || tag === "br") &&
+		!hasBlockChild(element) &&
+		!isFootnote(element) &&
+		!(element.getAttribute("class") ?? "").includes("pg-boilerplate")
+	);
+}
+
 function hasBlockChild(element: Element): boolean {
 	for (let child = element.firstChild; child; child = child.nextSibling) {
 		if (child.nodeType === 1) {
@@ -439,8 +642,21 @@ function inlineHtml(
 	skip?: Element,
 	ctx?: LinkContext,
 ): string {
-	let out = "";
+	const children: Node[] = [];
 	for (let child = element.firstChild; child; child = child.nextSibling) {
+		children.push(child);
+	}
+	return inlineNodesHtml(children, skip, ctx);
+}
+
+/** Text and inline elements, as in a paragraph: see inlineHtml. */
+function inlineNodesHtml(
+	nodes: Node[],
+	skip?: Element,
+	ctx?: LinkContext,
+): string {
+	let out = "";
+	for (const child of nodes) {
 		if (child === skip) {
 			continue;
 		}
@@ -496,7 +712,7 @@ function linkHtml(element: Element, inner: string, ctx?: LinkContext): string {
 		return inner;
 	}
 	if (/^https?:\/\//i.test(href)) {
-		return `<a href="${escapeAttr(href)}" rel="noopener noreferrer">${inner}</a>`;
+		return `<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
 	}
 	if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
 		return inner;
@@ -638,6 +854,9 @@ function languageName(code: string): string {
 }
 
 function renderHtml(book: {
+	plain?: boolean;
+	sources: string[];
+	saved: string;
 	title: string;
 	author: string;
 	sourceLang: string;
@@ -736,6 +955,10 @@ function renderHtml(book: {
 				return inner;
 			}
 			// a marker, not a sentence such as "see page 172"
+			const control = ({ "↑": "Parent comment", "→": "Next sibling", "⏮": "Thread root", "⏭": "Next thread" } as Record<string,string>)[inner];
+			if (control && links[Number(n)]?.includes("#c_")) {
+				return `<a class="inlink thread-link" aria-label="${control}" title="${control}" href="#${id}">${inner}</a>`;
+			}
 			return footnoteIds.has(id) &&
 				/^[[(]?[\p{L}\p{N}*†‡]{1,4}[\])]?\.?$/u.test(plain(inner).trim())
 				? refLink(id, inner)
@@ -802,33 +1025,34 @@ function renderHtml(book: {
 		.map(languageName)
 		.join(" → ");
 	return `<!DOCTYPE html>
-<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}">
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.plain ? " data-plain" : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<meta name="generator" content="bitextual-epub">
+<meta name="generator" content="dala">
 <title>${escapeHtml(book.title)}</title>
 <style>${READER_CSS}</style>
 </head>
 <body class="layout-side">
 <div id="progress"><div></div></div>
 <header class="bar">
+<button id="close-reader" aria-label="Close reader" title="Back to My books">← Dala</button>
 <button id="toc-toggle" title="Contents (T)" aria-label="Contents">☰</button>
 <div class="bar-title">${escapeHtml(book.title)}</div>
-<input id="search" type="search" placeholder="Search" aria-label="Search both languages">
+<input id="search" type="search" placeholder="Search" aria-label="Search book">
 <span id="search-count"></span>
 <div class="seg" role="group" aria-label="Layout">
-<button data-layout="side" title="Side by side">Side</button><button data-layout="alt" title="Alternating">Alternate</button><button data-layout="reveal" title="Tap a paragraph to reveal its translation (R)">Reveal</button>
+<button data-layout="side" title="Side by side">Side</button><button data-layout="alt" title="Alternating">Alternate</button><button data-layout="reveal" title="Tap a paragraph to reveal its translation (R)">Reveal</button><button data-layout="facing" title="Facing pages: original left, translation right">Facing</button>
 </div>
 <button id="breaks" title="Paragraph breaks in translations (P)" aria-label="Paragraph breaks in translations">¶</button>
 <button id="define" title="Definitions: off (D)" aria-label="Definitions" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.87 15.07l-2.54-2.51.03-.03c1.74-1.94 2.98-4.17 3.71-6.53H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg></button><button id="lookup-settings" title="Definitions and translations: settings" aria-label="Definitions and translations: settings">⚙</button>
 <button id="text-settings" title="Text: size, font, spacing, theme" aria-label="Text settings" aria-expanded="false">Aa</button>
 </header>
-${book.banner ? `<a class="banner" href="${escapeAttr(book.banner.href)}">${escapeHtml(book.banner.text)}</a>` : ""}
 <nav id="toc" aria-label="Contents"><div class="toc-head">Contents</div><ol>${tocHtml}</ol></nav>
 <main>
 <div class="titlepage">
+${book.banner ? `<a class="banner" href="${escapeAttr(book.banner.href)}">${escapeHtml(book.banner.text)}</a>` : ""}
 <h1>${escapeHtml(book.title)}</h1>
 ${book.author ? `<p class="author">${escapeHtml(book.author)}</p>` : ""}
 ${languages ? `<p class="langs">${escapeHtml(languages)}</p>` : ""}
@@ -839,11 +1063,15 @@ ${
 			? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>`
 			: ""
 }
-<p class="made-with">Made with <a href="${SITE}">bitextual-epub</a></p>
+<div class="book-details">
+${book.saved ? `<p>Saved ${escapeHtml(book.saved)}</p>` : ""}
+${book.sources.length ? `<p>Sources · ${book.sources.map(url => `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer" title="${escapeAttr(url)}">${escapeHtml(new URL(url).hostname)}</a>`).join(" · ")}</p>` : ""}
+<nav aria-label="Chapters"><h2>Contents</h2><ol>${tocHtml}</ol></nav>
+</div>
 </div>
 ${sectionsHtml}
 <div class="chapter-nav"><button id="prev-ch">← Previous chapter</button><button id="next-ch">Next chapter →</button></div>
-<footer>Made with <a href="https://github.com/anaxonda/bitextual-epub">bitextual-epub</a></footer>
+<footer>Made with <a href="${SITE}" target="_blank" rel="noopener noreferrer">dala</a></footer>
 </main>
 <script>${READER_SCRIPT}</script>
 </body>

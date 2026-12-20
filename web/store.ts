@@ -28,3 +28,16 @@ export async function records<K extends keyof Stores>(name:K, change?:Stores[K]|
     tx.onabort = ()=>reject(tx.error)
   })
 }
+
+export async function updateQueue(remove:string[], put:Capture[]) {
+  if(!remove.length && !put.length) return
+  const db=await database()
+  return new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction('queue','readwrite')
+    const store=tx.objectStore('queue')
+    for(const url of remove) store.delete(url)
+    for(const page of put) store.put(page)
+    tx.oncomplete=()=>resolve()
+    tx.onabort=()=>reject(tx.error)
+  })
+}
