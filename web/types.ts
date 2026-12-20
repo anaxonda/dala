@@ -11,4 +11,11 @@ export interface Article {
   url: string
   html: string // sanitized fragment
   author?: string
+  language?: string
+  tocTitle?: string
+  discussionLayout?: "nested" | "siblings"
+  discussionHeading?: string
+  pageNavigation?: boolean
+  linkedArticle?: { url: string; title?: string; author?: string }
+  missingLinkedArticle?: string
 }

@@ -32,7 +32,10 @@ export function extractWordPress(document: Document, url: string): Extracted {
     const fallbackDoc = document.cloneNode(true) as Document
     for (const comments of fallbackDoc.querySelectorAll(commentList)) comments.remove()
     const article = extractGeneric(fallbackDoc, url)
-    return { ...article, html: article.html + discussion }
+    return {
+      ...article, author: article.author || "WordPress",
+      tocTitle: "Article", discussionLayout: "siblings", html: article.html + discussion,
+    }
   }
 
   const article = body.cloneNode(true) as Element
@@ -46,5 +49,8 @@ export function extractWordPress(document: Document, url: string): Extracted {
   for (const node of article.querySelectorAll("h1, h2, h3, .entry-title, .post-title")) {
     if (plainText(node).toLowerCase() === normalTitle) node.remove()
   }
-  return { title, author: author || undefined, html: article.innerHTML + discussion }
+  return {
+    title, author: author || "WordPress", tocTitle: "Article", discussionLayout: "siblings",
+    html: article.innerHTML + discussion,
+  }
 }

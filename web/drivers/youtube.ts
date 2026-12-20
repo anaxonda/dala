@@ -118,6 +118,6 @@ export async function extractYouTube(
   if (!html) return
   const title = player?.videoDetails?.title || articleTitle(document) || `YouTube Video ${id}`
   const author = player?.videoDetails?.author ||
-    document?.querySelector('link[itemprop="name"], meta[itemprop="author"]')?.getAttribute("content") || undefined
+    document?.querySelector('link[itemprop="name"], meta[itemprop="author"]')?.getAttribute("content") || "YouTube"
   return { title, author, html: `<div class="transcript-body">${html}</div>` }
 }

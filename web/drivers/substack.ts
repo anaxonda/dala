@@ -84,5 +84,8 @@ export async function extractSubstack(
     }] : [])
   }
   const html = (post?.body_html || body?.innerHTML || "") + commentsHtml(normalize(comments), "Substack Comments")
-  return html ? { title, author: post?.publishedBylines?.[0]?.name || meta(doc, "author"), html } : undefined
+  return html ? {
+    title, author: post?.publishedBylines?.[0]?.name || meta(doc, "author") || "Substack",
+    tocTitle: "Article", discussionLayout: "nested", html,
+  } : undefined
 }

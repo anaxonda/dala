@@ -1,10 +1,11 @@
 import type { Capture, Fetcher } from "../types.ts"
 import {
-  articleTitle, commentsHtml, escapeHtml, parseHtml, plainText, readJson, readResponse, webUrl,
+  articleTitle, escapeHtml, parseHtml, plainText, readJson, readResponse, webUrl,
 } from "./shared.ts"
-import type { Comment, Extracted, LinkedArticle } from "./shared.ts"
+import type { Extracted, LinkedArticle } from "./shared.ts"
 
 interface Item {
+  id?: number
   title?: string
   url?: string
   by?: string
@@ -16,9 +17,21 @@ interface Item {
   dead?: boolean
 }
 
+interface HnComment {
+  id: string
+  author: string
+  html: string
+  replies: HnComment[]
+}
+
 const algoliaHost = "hn.algolia.com"
 const firebaseHost = "hacker-news.firebaseio.com"
 const firebase = (id: string | number): string => `https://${firebaseHost}/v0/item/${id}.json`
+
+function linkedStoryUrl(url: string | undefined | null, base: string): URL | undefined {
+  const target = webUrl(url, base)
+  if (target?.hostname !== "news.ycombinator.com") return target
+}
 
 export async function extractHn(
   capture: Capture, document: Document | undefined, linked: LinkedArticle, fetcher?: Fetcher,
@@ -36,8 +49,10 @@ export async function extractHn(
     await readJson<Item>(capture, firebase(id), fetcher)
 
   if (!story?.title) {
-    const title = plainText(document?.querySelector(".titleline > a")) || articleTitle(document)
-    const body = Array.from(document?.querySelectorAll(".toptext, .comment-tree .comtr") ?? [])
+    const storyLink = document?.querySelector(".titleline > a")
+    const title = plainText(storyLink) || articleTitle(document)
+    const body = document?.querySelector(".toptext")?.outerHTML ?? ""
+    const rows = Array.from(document?.querySelectorAll(".comment-tree .comtr") ?? [])
     let current = document
     let url = new URL(capture.url)
     const seen = new Set([url.href])
@@ -49,42 +64,114 @@ export async function extractHn(
       if (!html) break
       current = parseHtml(html)
       url = next
-      body.push(...current.querySelectorAll(".comment-tree .comtr"))
+      rows.push(...current.querySelectorAll(".comment-tree .comtr"))
     }
-    if (title && body.length) return { title, html: body.map(row => row.outerHTML).join("") }
+    if (title && (body || rows.length || storyLink)) {
+      const external = linkedStoryUrl(storyLink?.getAttribute("href"), capture.url)
+      const article = external ? await linked(external.href) : undefined
+      const discussion = renderDiscussion(capturedComments(rows))
+      return {
+        title,
+        author: plainText(document?.querySelector(".subtext .hnuser")) || "Hacker News",
+        tocTitle: "Article",
+        discussionLayout: "nested",
+        discussionHeading: "Comments",
+        html: (external ? article?.html || missingArticleHtml(external.href) : body) + discussion,
+        linkedArticle: external && { url: external.href, title: article?.title, author: article?.author },
+        missingLinkedArticle: article ? undefined : external?.href,
+      }
+    }
     return
   }
 
   const seen = new Set<number>()
-  async function comment(item: Item, depth: number): Promise<Comment> {
-    const replies: Comment[] = []
+  let generated = 0
+  async function comments(item: Item, depth: number, knownId?: number): Promise<HnComment[]> {
+    const replies: HnComment[] = []
     if (depth < 39) {
       for (const child of Array.isArray(item.children) ? item.children : []) {
-        if (child && typeof child === "object") replies.push(await comment(child, depth + 1))
+        if (!child || typeof child !== "object") continue
+        if (Number.isSafeInteger(child.id)) {
+          if (seen.has(child.id!)) continue
+          seen.add(child.id!)
+        }
+        replies.push(...await comments(child, depth + 1))
       }
       for (const childId of Array.isArray(item.kids) ? item.kids : []) {
         if (!Number.isSafeInteger(childId) || seen.has(childId)) continue
         seen.add(childId)
         const child = await readJson<Item>(capture, firebase(childId), fetcher)
-        if (child) replies.push(await comment(child, depth + 1))
+        if (child) replies.push(...await comments(child, depth + 1, childId))
       }
     }
-    return {
-      author: item.author || item.by,
-      html: item.deleted || item.dead ? undefined : item.text,
+    if (!item.text || item.deleted || item.dead || depth < 0) return replies
+    return [{
+      id: knownId !== undefined || Number.isSafeInteger(item.id) ? `c_${knownId ?? item.id}` : `c_local_${++generated}`,
+      author: item.author || item.by || "Anonymous",
+      html: item.text,
       replies,
-    }
+    }]
   }
 
   const external = webUrl(story.url, capture.url)
-  const article = external && external.hostname !== "news.ycombinator.com"
-    ? await linked(external.href) : undefined
-  const html = article?.html || story.text || (external
-    ? `<p><a href="${escapeHtml(external.href)}">${escapeHtml(external.href)}</a></p>` : "")
-  const discussion = await comment(story, -1)
+  const target = external && external.hostname !== "news.ycombinator.com" ? external.href : undefined
+  const article = target ? await linked(target) : undefined
+  const html = target ? article?.html || missingArticleHtml(target) : story.text || ""
   return {
     title: story.title,
-    author: story.author || story.by,
-    html: html + commentsHtml(discussion.replies ?? [], "HN Comments"),
+    author: story.author || story.by || "Hacker News",
+    tocTitle: "Article",
+    discussionLayout: "nested",
+    discussionHeading: "Comments",
+    html: html + renderDiscussion(await comments(story, -1)),
+    linkedArticle: target ? { url: target, title: article?.title, author: article?.author } : undefined,
+    missingLinkedArticle: article ? undefined : target,
   }
+}
+
+function missingArticleHtml(url: string): string {
+  return `<div class="missing-article"><p>Dala couldn’t save the linked article.</p>
+    <p><a href="${escapeHtml(url)}">Open the linked article</a> and use Add to Dala to include it separately.</p></div>`
+}
+
+function capturedComments(rows: Element[]): HnComment[] {
+  const roots: HnComment[] = []
+  const seen = new Set<string>()
+  const parents: { indent: number; node: HnComment }[] = []
+  for (const [index, row] of rows.entries()) {
+    const id = /^\d+$/.test(row.id) ? `c_${row.id}` : `c_local_${index + 1}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const body = row.querySelector(".commtext") ?? row.querySelector("td")
+    if (!body) continue
+    const indent = Number(row.querySelector(".ind")?.getAttribute("indent") ??
+      row.querySelector(".ind img")?.getAttribute("width") ?? 0)
+    while (parents.length && parents.at(-1)!.indent >= indent) parents.pop()
+    const node = { id, author: plainText(row.querySelector(".hnuser")) || "Anonymous", html: body.innerHTML, replies: [] }
+    ;(parents.at(-1)?.node.replies ?? roots).push(node)
+    parents.push({ indent, node })
+  }
+  return roots
+}
+
+function renderDiscussion(roots: HnComment[]): string {
+  function button(target: string | undefined, icon: string, label: string): string {
+    return target ? `<a class="nav-btn" href="#${target}" title="${label}" aria-label="${label}">${icon}</a>`
+      : `<span class="nav-btn ghost" aria-hidden="true">${icon}</span>`
+  }
+  function list(items: HnComment[], parent?: string, root?: string, nextRoot?: string, depth = 0): string {
+    if (!items.length || depth >= 40) return ""
+    return `<ol>${items.map((item, index) => {
+      const next = items[index + 1]?.id
+      const nextThread = depth ? nextRoot : next
+      const nav = button(parent, "↑", "Parent") + button(depth ? next : undefined, "→", "Next Sibling") +
+        button(depth > 1 ? root : undefined, "⏮", "Thread Root") + button(nextThread, "⏭", "Next Thread")
+      return `<li id="${item.id}"><div class="comment">
+        <div class="comment-header"><strong>${escapeHtml(item.author)}</strong><span class="nav-bar">${nav}</span></div>
+        <div class="comment-body">${item.html}</div>
+      </div>${list(item.replies, item.id, root ?? item.id, nextThread, depth + 1)}</li>`
+    }).join("")}</ol>`
+  }
+  const body = list(roots)
+  return body ? `<section class="comments hn-comments"><h2>HN Comments</h2>${body}</section>` : ""
 }

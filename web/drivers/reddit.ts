@@ -146,5 +146,8 @@ export async function extractReddit(
     html = article?.html || `<p><a href="${escapeHtml(target.href)}">${escapeHtml(target.href)}</a></p>`
   }
 
-  return { title: post.title, author: byline(post.author), html: html + commentsHtml(comments, "Reddit Comments") }
+  return {
+    title: post.title, author: byline(post.author) || "Reddit", tocTitle: "Post", discussionLayout: "nested",
+    html: html + commentsHtml(comments, "Reddit Comments"),
+  }
 }

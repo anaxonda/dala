@@ -57,7 +57,18 @@ async function extractSource(
       article = extractWordPress(document, source.href)
     }
   }
-  if (article?.html) return { ...article, url: capture.url, html: sanitizeArticle(article.html, source.href) }
-  if (document) return { ...extractGeneric(document, source.href), url: capture.url }
+  const language = sourceLanguage(document)
+  if (article?.html) return { ...article, url: capture.url, language, html: sanitizeArticle(article.html, source.href) }
+  if (document) return { ...extractGeneric(document, source.href), url: capture.url, language }
   return { title: source.href, url: capture.url, html: "" }
+}
+
+function sourceLanguage(document: Document | undefined): string | undefined {
+  const declared = document?.documentElement.getAttribute("lang")?.trim().replaceAll("_", "-")
+  if (!declared) return
+  try {
+    return Intl.getCanonicalLocales(declared)[0]
+  } catch {
+    return
+  }
 }

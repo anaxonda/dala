@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises"
 import test from "node:test"
 import { JSDOM } from "jsdom"
 import JSZip from "jszip"
-import type { Capture, Fetcher } from "./types.ts"
+import type { Article, Capture, Fetcher } from "./types.ts"
 
 const { window } = new JSDOM("")
 Object.assign(globalThis, {
@@ -27,11 +27,28 @@ interface Golden {
 }
 interface NavEntry {
   title: string
+  href: string
   children?: NavEntry[]
 }
 
-function countNavigation(nodes: NavEntry[]): number {
-  return nodes.reduce((count, node) => count + 1 + countNavigation(node.children ?? []), 0)
+function readNavigation(list: Element): NavEntry[] {
+  return Array.from(list.querySelectorAll(":scope > li"), item => {
+    const anchor = item.querySelector(":scope > a")!
+    const children = item.querySelector(":scope > ol")
+    return {
+      title: anchor.textContent ?? "",
+      href: anchor.getAttribute("href")!,
+      ...(children ? { children: readNavigation(children) } : {}),
+    }
+  })
+}
+
+function flatNavigation(nodes: NavEntry[]): NavEntry[] {
+  return nodes.flatMap(node => [node, ...flatNavigation(node.children ?? [])])
+}
+
+function navigationTitles(nodes: NavEntry[]): unknown[] {
+  return nodes.map(node => [node.title, navigationTitles(node.children ?? [])])
 }
 
 const fixtures = new URL("../tests/fixtures/golden/", import.meta.url)
@@ -117,23 +134,41 @@ for (const name of fixtureNames) {
     }
 
     const manifest = Array.from(pkg.querySelectorAll("manifest > item"))
-    const chapters = await Promise.all(Array.from(pkg.querySelectorAll("spine > itemref"), ref => {
+    const chapterFiles = Array.from(pkg.querySelectorAll("spine > itemref"), ref => {
       const item = manifest.find(candidate => candidate.id === ref.getAttribute("idref"))
-      return archive.file(item!.getAttribute("href")!)!.async("string")
-    }))
+      return item!.getAttribute("href")!
+    })
+    const chapters = await Promise.all(chapterFiles.map(file => archive.file(file)!.async("string")))
     const images = manifest.filter(item => item.getAttribute("media-type")?.startsWith("image/"))
     const navigation = parse(await archive.file("nav.xhtml")!.async("string"))
-    const tocEntries = navigation.querySelectorAll("nav li > a").length
+    const toc = readNavigation(navigation.querySelector("nav > ol")!)
+    const tocEntries = flatNavigation(toc)
     const expected = content(python.chapters.map(chapter => chapter.body_html), fixture.url)
     const actual = content(chapters, fixture.url)
     const matchingTokens = tokenOverlap(expected.tokens, actual.tokens)
     const matchingLinks = Array.from(expected.links).filter(link => actual.links.has(link))
-    context.diagnostic(`${matchingTokens}/${expected.tokens.length} body tokens retained (${actual.tokens.length} TypeScript), ${matchingLinks.length}/${expected.links.size} Python links retained (${actual.links.size} TypeScript), ${chapters.length}/${python.chapters.length} spine entries, ${tocEntries}/${countNavigation(python.navigation)} TOC entries, ${images.length}/${python.images.length} images, creator ${metadata.creator ?? "(none)"}/${python.metadata.creator}, language ${metadata.language}/${python.metadata.language}`)
+    context.diagnostic(`${matchingTokens}/${expected.tokens.length} body tokens retained (${actual.tokens.length} TypeScript), ${matchingLinks.length}/${expected.links.size} Python links retained (${actual.links.size} TypeScript), ${chapters.length}/${python.chapters.length} spine entries, ${tocEntries.length}/${flatNavigation(python.navigation).length} TOC entries, ${images.length}/${python.images.length} images, creator ${metadata.creator ?? "(none)"}/${python.metadata.creator}, language ${metadata.language}/${python.metadata.language}`)
 
-    assert.equal(metadata.title, python.metadata.title)
-    if (name !== "forum") assert.equal(metadata.creator, python.metadata.creator)
-    assert.equal(chapters.length, 1)
-    assert.equal(tocEntries, 1)
+    assert.deepEqual(metadata, python.metadata)
+    assert.deepEqual(chapters.map(chapter => parse(chapter).title), python.chapters.map(chapter => chapter.title))
+    assert.deepEqual(navigationTitles(toc), navigationTitles(python.navigation))
+    const spineTargets = new Set<string>()
+    for (const { href } of tocEntries) {
+      const [chapterFile, anchor] = href.split("#")
+      const index = chapterFiles.indexOf(chapterFile)
+      assert.ok(index >= 0, `TOC points to missing spine entry ${href}`)
+      if (anchor) assert.ok(parse(chapters[index]).getElementById(anchor), `Missing TOC anchor ${href}`)
+      else spineTargets.add(chapterFile)
+    }
+    assert.deepEqual(Array.from(spineTargets), chapterFiles)
+    for (const [index, chapter] of chapters.entries()) {
+      const xml = compare.parseFromString(chapter, "application/xml")
+      assert.equal(xml.querySelector("parsererror"), null)
+      assert.equal(parse(chapter).body.lastElementChild?.querySelector("a")?.getAttribute("href"), article.url)
+      const expectedChapter = content([python.chapters[index].body_html], fixture.url)
+      const actualChapter = content([chapter], fixture.url)
+      assert.ok(tokenOverlap(expectedChapter.tokens, actualChapter.tokens) >= 0.95 * expectedChapter.tokens.length)
+    }
     assert.equal(images.length, python.images.length)
     assert.equal(missing, 0)
     for (const [index, item] of images.entries()) {
@@ -145,3 +180,35 @@ for (const name of fixtureNames) {
     assert.ok(matchingTokens >= 0.95 * actual.tokens.length)
   })
 }
+
+test("bundles discussion chapters with their source and keeps image omissions scoped to the input page", async () => {
+  const article: Article = {
+    url: "https://example.org/article", title: "Notes", tocTitle: "Article",
+    discussionLayout: "siblings", language: "en",
+    html: '<p id="intro"><a href="#reply">See the reply</a></p>' +
+      '<section class="comments"><h2>Discussion</h2><p id="reply">' +
+      '<a href="#intro">Back to the article</a><img src="/missing.jpg" alt="A gauge"></p></section>',
+  }
+  const other: Article = {
+    url: "https://example.org/other", title: "Deuxième article", language: "fr", html: "<p>En français</p>",
+  }
+  const { bytes, missing, missingByChapter } = await makeBook("Survey", [
+    { article, page: { url: article.url } },
+    { article: other, page: { url: other.url } },
+  ])
+  assert.equal(missing, 1)
+  assert.deepEqual(missingByChapter, [1, 0])
+  const zip = await JSZip.loadAsync(bytes)
+  const load = async (file: string) => parse(await zip.file(file)!.async("string"))
+  const nav = readNavigation((await load("nav.xhtml")).querySelector("nav > ol")!)
+  assert.deepEqual(navigationTitles(nav), [["Notes", [["Discussion", []]]], ["Deuxième article", []]])
+  const main = await load(nav[0].href)
+  const discussion = await load(nav[0].children![0].href)
+  assert.equal(main.querySelector("#intro > a")?.getAttribute("href"), nav[0].children![0].href + "#reply")
+  assert.equal(discussion.querySelector("#reply > a")?.getAttribute("href"), nav[0].href + "#intro")
+  assert.equal(discussion.body.lastElementChild?.querySelector("a")?.getAttribute("href"), article.url)
+  assert.match(discussion.body.textContent ?? "", /1 image was left out/)
+  assert.doesNotMatch(main.body.textContent ?? "", /left out/)
+  const pkg = compare.parseFromString(await zip.file("book.opf")!.async("string"), "application/xml")
+  assert.equal(pkg.getElementsByTagName("dc:language")[0].textContent, "mul")
+})

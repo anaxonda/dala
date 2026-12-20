@@ -95,5 +95,5 @@ export async function extractForum(
       return `<section class="forum-post" id="${id}"><p><strong>${escapeHtml(author)}</strong>${date ? ` <time>${escapeHtml(date)}</time>` : ""}</p>${body.innerHTML}</section>`
     }).join("")
   }).join("")
-  return { title, html }
+  return { title, author: "Forum", tocTitle: "Thread", pageNavigation: true, html }
 }
