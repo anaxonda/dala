@@ -1,167 +1,56 @@
-import { prepareMedia } from './media.ts'
 import type { Capture } from './types.ts'
 
-// Serialized into the bookmark with prepareMedia. Keep external references in its arguments.
-async function capture(site:string, prepareMedia: (root:ParentNode, url:string, liveRoot?:ParentNode)=>void) {
+// This function is serialized as the installed bookmark. Keep its handoff
+// compatible with future capture.js releases and the existing extension bridge.
+function loadCapture(site:string) {
   const root=document.documentElement
-  const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
+  const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
+  function listen(tab:Window, origin:string, handler:(data:{ok?:boolean})=>void) {
+    addEventListener('message',function reply(e){
+      if(e.source===tab && e.origin===origin && (e.data?.ready===id || e.data?.id===id && e.data.type==='dala:added')){
+        removeEventListener('message',reply)
+        handler(e.data)
+      }
+    })
+  }
   if(root.dataset.dala==='1'){
-    const timer=setTimeout(()=>{
-      window.removeEventListener('message',added)
-      alert('Dala did not respond. Reload the article and try again.')
-    },10000)
-    function added(e:MessageEvent) {
-      if(e.source!==window || e.origin!==location.origin || e.data?.type!=='dala:added' || e.data.id!==id) return
+    const fail=()=>alert('Dala could not add this page.')
+    const timer=setTimeout(fail,10000)
+    listen(window,location.origin,data=>{
       clearTimeout(timer)
-      window.removeEventListener('message',added)
-      if(!e.data.ok) alert('Dala could not add this page. Try again from the extension toolbar.')
+      if(!data.ok) fail()
+    })
+    return postMessage({type:'dala:add',id},location.origin)
+  }
+  const script=document.createElement('script')
+  function fallback() {
+    function send() {
+      const tab=open(site+'index.html?receive='+id)
+      if(!tab) return
+      const target=new URL(site).origin
+      listen(tab,target,()=>{
+        const clone=root.cloneNode(true) as Element
+        clone.querySelectorAll('input,textarea,script,iframe').forEach(node=>node.remove())
+        tab.postMessage({id,page:{url:location.href,html:clone.outerHTML,images:{}}},target)
+      })
+      return true
     }
-    window.addEventListener('message',added)
-    window.postMessage({type:'dala:add',id},location.origin)
-    return
-  }
-  const target=new URL(site)
-  target.searchParams.set('receive',id)
-  // Touch browsers may suspend article requests as soon as a new tab takes focus.
-  const touch=navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse)').matches
-  let tab=touch?null:window.open('','dala')
-  const clone=root.cloneNode(true) as HTMLElement
-  const responses:Record<string,string>={}, images:Record<string,string>={}
-  const sources=new Map<string,string>()
-  function prepare(root:HTMLElement, url:string, liveRoot?:HTMLElement) {
-    prepareMedia(root,url,liveRoot)
-    root.querySelectorAll('input,textarea,script:not([type="application/ld+json"]),style,iframe,noscript').forEach(e=>e.remove())
-    for(const img of root.querySelectorAll<HTMLImageElement>('img[src]')){
-      if(/^https?:/i.test(img.src)){
-        const fallback=img.getAttribute('data-dala-image-fallback')
-        if(fallback && /^https?:/i.test(fallback)) sources.set(img.src,fallback)
-        else if(!sources.has(img.src)) sources.set(img.src,'')
-      }
-    }
-  }
-  prepare(clone,document.baseURI,root)
-
-  async function load(url:string) {
-    const r=await fetch(url,{signal:AbortSignal.timeout(12000)})
-    if(!r.ok) throw Error()
-    return r
-  }
-  function next(doc:Document, url:string) {
-    const selector='[rel~="next"][href], a.pageNav-jump--next[href], a.pageNavSimple-el--next[href], a.morelink[href]'
-    for(const link of doc.querySelectorAll(selector)){
-      try{
-        const candidate=new URL(link.getAttribute('href')!,url)
-        candidate.hash=''
-        if(candidate.origin===location.origin && candidate.href!==url) return candidate.href
-      }catch{}
-    }
-  }
-
-  const source=new URL(location.href)
-  source.hash=''
-  if(/(^|\.)reddit\.com$/.test(source.hostname) && /^\/(?:r\/[^/]+\/)?(?:comments|gallery)\//.test(source.pathname)){
-    const api=new URL(source)
-    api.pathname=api.pathname.replace(/^\/gallery\//,'/comments/').replace(/\/$/,'')+'.json'
-    api.searchParams.set('raw_json','1')
-    try{responses[api.href]=await (await load(api.href)).text()}catch{}
-  }
-  let extra=next(document,document.baseURI)
-  for(let n=0;extra && n<10 && extra!==source.href && !Object.hasOwn(responses,extra);n++){
-    try{
-      const doc=new DOMParser().parseFromString(await (await load(extra)).text(),'text/html')
-      prepare(doc.documentElement,extra)
-      responses[extra]=doc.documentElement.outerHTML
-      extra=next(doc,extra)
-    }catch{break}
-  }
-
-  async function gather(urls:Iterable<string>) {
-    const byOrigin=new Map<string,string[]>()
-    for(const src of urls){
-      const origin=new URL(src).origin
-      const list=byOrigin.get(origin) ?? []
-      list.push(src)
-      byOrigin.set(origin,list)
-    }
-    await Promise.all(Array.from(byOrigin.values(),async list=>{
-      for(const src of list){
-        try{
-          const blob=await (await load(src)).blob()
-          if(!blob.type.startsWith('image/')) throw Error()
-          images[src]=await new Promise<string>((resolve,reject)=>{
-            const reader=new FileReader()
-            reader.onload=()=>resolve(String(reader.result))
-            reader.onerror=reject
-            reader.readAsDataURL(blob)
-          })
-        }catch{/* An unavailable image can still have a lower-resolution source. */}
-      }
-    }))
-  }
-  await gather(sources.keys())
-  const alternates=new Set<string>()
-  for(const [src,fallback] of sources){
-    if(!images[src] && fallback && !sources.has(fallback)) alternates.add(fallback)
-  }
-  await gather(alternates)
-  let missing=0
-  for(const [src,fallback] of sources){
-    if(!images[src] && images[fallback]) images[src]=images[fallback]
-    if(!images[src]) missing++
-  }
-  const page={url:location.href,html:clone.outerHTML,responses,images,missing}
-
-  function send(targetTab:Window) {
-    let sent=false
-    let navigation:number|undefined
-    function done() {
-      window.removeEventListener('message',reply)
-      clearInterval(probe)
-      clearTimeout(navigation)
-      clearTimeout(timeout)
-    }
-    function reply(e:MessageEvent) {
-      if(e.source!==targetTab || e.origin!==target.origin) return
-      if(e.data?.ready===id && !sent){
-        sent=true
-        clearInterval(probe)
-        clearTimeout(navigation)
-        targetTab.postMessage({page,id},target.origin)
-      }else if(e.data?.received===id) done()
-    }
-    const ping=()=>targetTab.postMessage({probe:id},target.origin)
-    const navigate=()=>{targetTab.location.href=target.href}
-    window.addEventListener('message',reply)
-    const probe=setInterval(ping,200)
-    const timeout=setTimeout(done,60000)
-    try{
-      if(targetTab.location.href==='about:blank') return navigate()
-    }catch{}
-    // Keep a live receiver's transient queue intact. Navigate only if it does not reply.
-    ping()
-    navigation=window.setTimeout(navigate,1000)
-  }
-  function open(){
-    tab=window.open('','dala')
-    if(tab) send(tab)
-    return Boolean(tab)
-  }
-  if(tab && !tab.closed) send(tab)
-  else if(navigator.userActivation?.isActive && open()) return
-  else {
+    if(send()) return
     const button=document.createElement('button')
-    button.textContent='Open Dala to add this page'
-    button.style.cssText='all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px 16px;border-radius:8px;background:#116451;color:white;cursor:pointer;font:bold 16px system-ui'
-    button.onclick=()=>{
-      if(open()) button.remove()
-      else button.textContent='Allow pop-ups and tap to open Dala'
-    }
+    button.textContent='Open Dala'
+    button.onclick=()=>{if(send()) button.remove()}
     root.append(button)
   }
+  script.onerror=fallback
+  script.referrerPolicy='no-referrer'
+  try{
+    script.src=site+'capture.js'
+    root.append(script)
+  }catch{fallback()}
 }
 
 export function bookmarklet(site:string){
-  const script='void ('+capture.toString()+')('+JSON.stringify(site)+','+prepareMedia.toString()+')'
+  const script='void ('+loadCapture.toString()+')('+JSON.stringify(new URL('.',site).href)+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
 }
