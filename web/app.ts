@@ -77,7 +77,7 @@ function render() {
     link.textContent=page.url
     const state=document.createElement('span')
     state.className='queue-state'
-    state.textContent=needsCapture(page)?'Needs capture':'Ready'
+    state.textContent=needsCapture(page)?'Open to add':'Ready'
     const source=document.createElement('div')
     source.className='queue-source'
     source.append(state,link)
@@ -215,7 +215,7 @@ async function addLinks(download=false){
     await add(page)
   }
   $('links').value=''
-  if(urls.length) status(queue.some(needsCapture)?'Check the queue for pages that need capture.':'Pages added.')
+  if(urls.length) status(queue.some(needsCapture)?'Some links need to be opened first.':'Pages added.')
 }
 
 async function changeQueue(remove:string[], put:Queued[] = []) {
@@ -343,7 +343,7 @@ async function convert(pages:Queued[],original=false) {
   if(unavailable.length && !finishing){
     retryPages=unavailable
     $('retry').hidden=false
-    throw Error('Open and add the pages marked “Needs capture” before downloading.')
+    throw Error('Add the marked pages or remove them before downloading.')
   }
   const chapters:{article:Article,page:Queued}[]=[]
   const translateBook=!original && !!options.translation.provider
@@ -489,7 +489,7 @@ async function start(){
     $('copy').onclick=async()=>{
       try{
         await navigator.clipboard.writeText(code)
-        $('install-status').textContent='Bookmarklet copied. Paste it into the bookmark address.'
+        $('install-status').textContent='Code copied. Paste it into the bookmark address.'
       }catch{
         const field=$('bookmark-code')
         const details=document.getElementById('bookmark-code-details') as HTMLDetailsElement
@@ -504,14 +504,14 @@ async function start(){
   }
   $('install').hidden=true
   $('install-link').hidden=true
-  $('hint').textContent='Paste links or add pages from the Dala extension.'
-  $('checklist-help').textContent='Dala couldn’t fetch these links. Open each page marked “Needs capture” and use the Dala extension to add it.'
+  $('hint').textContent='Paste links or add tabs from the extension, then download your book.'
+  $('checklist-help').textContent='Open each marked link, then add the page with the Dala extension.'
   const key=params.get('capture')
   if(!key?.startsWith('dalaCapture:')) return
   const api=(globalThis as any).browser ?? (globalThis as any).chrome
   const storage=api.storage.local
   const value=(await storage.get(key))[key]
-  if(!value) throw Error('Page capture expired. Add the page again.')
+  if(!value) throw Error('This page has expired. Add the page again.')
   const job:ExtensionJob|undefined='captures' in value?value:undefined
   const incoming=job?.captures ?? value
   const pages:Queued[]=Array.isArray(incoming)?incoming:[incoming]

@@ -85,8 +85,8 @@ export function mountTranslationOptions(
         </select>
       </label>
       <div id="languages" hidden>
-        <label>Target language <input id="language" autocomplete="off" placeholder="Spanish or es"></label>
-        <label>Source language <input id="source-language" autocomplete="off" placeholder="Auto-detect"></label>
+        <label>Translate to <input id="language" autocomplete="off" placeholder="Spanish or es"></label>
+        <label>Translate from <input id="source-language" autocomplete="off" placeholder="Auto-detect"></label>
         <label>Show translation
           <select id="translation-display">
             <option value="underneath">Under the original</option>

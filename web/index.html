@@ -12,10 +12,10 @@
 <header><strong>Dala</strong><nav><a href="#install" id="install-link">Set up Add to Dala</a><a href="#library">My books</a><a href="#settings">Options</a></nav></header>
 <main>
 <h1>Reading queue</h1>
-<p id="hint">Paste links below or add pages from your bookmarks.</p>
+<p id="hint">Paste links, then download your book. To review the list first, choose Add links.</p>
 <section id="queue-panel" aria-label="Queue">
 <label for="links">Page links</label>
-<textarea rows="3" id="links" placeholder="One URL per line"></textarea>
+<textarea rows="3" id="links" placeholder="One link per line"></textarea>
 <button id="add" class="secondary">Add links</button>
 <div class="queue-tools" id="queue-tools" hidden>
 <label><input type="checkbox" id="select-all"> Select all</label>
@@ -30,8 +30,11 @@
 <button class="secondary" id="cancel-links">Cancel</button>
 </div>
 <ol id="queue" aria-label="Pages in the queue" role="list"></ol>
-<p id="checklist-help" hidden>Some sites block automatic downloads (CORS). Open each page marked “Needs capture” and choose <a href="#install">Add to Dala</a> from your bookmarks. You can also paste your links into the Dala extension.</p>
-<div class="row"><input id="title" aria-label="Book title" placeholder="Book title (optional)"><button id="download">Download EPUB</button></div>
+<p id="checklist-help" hidden>Dala can’t read every site. Open each link marked “Open to add” and choose <a href="#install">Add to Dala</a> from your bookmarks. Or paste the links into the Dala extension.</p>
+<div class="row"><input id="title" aria-label="Book title" placeholder="Book title (optional)">
+<label>Format <select id="format"><option value="epub">EPUB</option><option value="pdf">PDF</option></select></label>
+<label id="paper" hidden>Page size <select id="size"><option value="letter">Letter</option><option value="a4">A4</option><option value="ereader">E-reader</option></select></label>
+<button id="download">Download EPUB</button></div>
 <div id="status" role="status" aria-live="polite"></div>
 <progress id="progress" hidden aria-label="Book progress"></progress>
 <div class="job-actions">
@@ -44,10 +47,8 @@
 <details id="settings">
 <summary>Options</summary>
 <label><input type="checkbox" checked id="persist"> Save my queue and books in this browser</label>
-<p>With this off, closing the tab clears new pages and books.</p>
+<p>When off, new pages and books disappear when you close this tab.</p>
 <div class="row">
-<label>Format <select id="format"><option value="epub">EPUB</option><option value="pdf">Print / Save as PDF</option></select></label>
-<label id="paper" hidden>Page size <select id="size"><option value="letter">Letter</option><option value="a4">A4</option><option value="ereader">E-reader</option></select></label>
 <label>Images <select id="images"><option value="full">Full</option><option value="balanced">Balanced</option><option value="compact">Compact</option><option value="none">None</option></select></label>
 <label><input id="grayscale" type="checkbox"> Grayscale</label>
 </div>
@@ -56,7 +57,7 @@
 <label><input type="checkbox" id="thumbnails"> Include video thumbnails</label>
 <label><input type="checkbox" id="hnComments"> Find comments on Hacker News</label>
 <label><input type="checkbox" id="archive"> Ask Archive.org for a copy if a page fails</label>
-<label><input type="checkbox" id="feed"> Find posts in pasted blog or feed links</label>
+<label><input type="checkbox" id="feed"> Choose posts by date from a blog or feed</label>
 <div id="feed-fields" hidden>
 <label>From <input type="date" id="startDate"></label>
 <label>Through <input type="date" id="endDate"></label>
@@ -92,7 +93,7 @@
 <details>
 <summary>iPhone and iPad · Safari</summary>
 <ol>
-<li>Copy the bookmarklet below. In Safari, tap Share, then Add Bookmark. Name it Add to Dala and save it.</li>
+<li>Tap Copy bookmark code below. In Safari, tap Share, then Add Bookmark. Name it Add to Dala and save it.</li>
 <li>Open Safari’s bookmarks, tap Edit, then tap Add to Dala. Replace its address with the copied code, including <code>javascript:</code>, and tap Done.</li>
 <li>Open an article, then choose Add to Dala from your bookmarks. Tap Open Dala if prompted.</li>
 </ol>
@@ -101,17 +102,17 @@
 <details>
 <summary>Android · Chrome</summary>
 <ol>
-<li>Copy the bookmarklet below. Tap Chrome’s menu and the star to bookmark this page.</li>
-<li>Tap Edit on the bookmark confirmation, or find the bookmark in Chrome’s Bookmarks menu and edit it there. Name it Add to Dala and replace its URL with the copied code, including <code>javascript:</code>.</li>
+<li>Tap Copy bookmark code below. Tap Chrome’s menu and the star to bookmark this page.</li>
+<li>Tap Edit on the bookmark confirmation, or find the bookmark in Chrome’s Bookmarks menu and edit it there. Name it Add to Dala and replace its address with the copied code, including <code>javascript:</code>.</li>
 <li>On an article, type Add to Dala in the address bar and choose the bookmark suggestion. Tap Open Dala if prompted.</li>
 </ol>
 <p>If you sync Chrome bookmarks, you can also install it on desktop and let it sync.</p>
 </details>
-<button id="copy" class="secondary">Copy bookmarklet</button>
+<button id="copy" class="secondary">Copy bookmark code</button>
 <p id="install-status" role="status"></p>
 <details id="bookmark-code-details">
-<summary>Show bookmarklet code</summary>
-<textarea id="bookmark-code" aria-label="Bookmarklet code" readonly rows="4"></textarea>
+<summary>Show bookmark code</summary>
+<textarea id="bookmark-code" aria-label="Bookmark code" readonly rows="4"></textarea>
 </details>
 </section>
 </main>

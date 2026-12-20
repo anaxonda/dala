@@ -17,6 +17,7 @@ export function optionsForm(extension:boolean, status:(s:string)=>void) {
     field('feed-fields').hidden=!field('feed').checked
     field('grayscale').disabled=field('images').value==='none'
   }
+  field('format').addEventListener('change',refresh)
   field('settings').addEventListener('change',refresh)
   document.querySelector<HTMLAnchorElement>('a[href="#settings"]')!.onclick=()=>{
     document.querySelector<HTMLDetailsElement>('#settings')!.open=true

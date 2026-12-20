@@ -33,9 +33,9 @@ On touch devices the bookmarklet collects images, accessible thread pages and Re
 
 Dala checks lazy and responsive sources, preserves figure captions and can capture visible CSS background images, inline diagrams and gallery slides already in the page. Scroll through dynamic galleries first so the browser loads their content. The queue shows missing images after bookmarklet capture or extension conversion. Each EPUB chapter gives its own count and keeps available alternative text. Images that never appear in the captured page cannot be counted.
 
-Paste links and choose **Download EPUB**. You can use **Add links** first to review the queue. The site can fetch some links directly, including Hacker News and Wikipedia. For **Needs capture**, open the link and use **Add to Dala**, or use the extension. If Hacker News works but its linked article is blocked, the book includes comments and explains how to save the article.
+Paste links and choose **Download EPUB**. You can use **Add links** first to review the queue. The site can fetch some links directly, including Hacker News and Wikipedia. For **Open to add**, open the link and use **Add to Dala**, or use the extension. If Hacker News works but its linked article is blocked, the book includes comments and explains how to save the article.
 
-**Options** includes print size, images, comments, feed dates, forum pages, summaries and translation. Translation sends text to the chosen provider. Site keys stay in the tab. The extension can use keys saved in its settings. Optional translation caching is separate from saving books. **My books** lets you read an EPUB, download the library or open it on another device. Turn off **Save my queue and books in this browser** to keep new items only in the open tab.
+Choose EPUB or PDF beside the title. For PDF, choose a page size there too. **Options** includes images, comments, feed dates, forum pages, summaries and translation. Translation sends text to the chosen provider. Site keys stay in the tab. The extension can use keys saved in its settings. Optional translation caching is separate from saving books. **My books** lets you read an EPUB, download the library or open it on another device. Turn off **Save my queue and books in this browser** to keep new items only in the open tab.
 
 ### Verify the browser edition
 
