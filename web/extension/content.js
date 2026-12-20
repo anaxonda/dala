@@ -3,15 +3,30 @@ import {prepareMedia} from "../media.ts";
 (() => {
     document.documentElement.dataset.dala = "1";
     let adding = false;
+    const maxHtmlLength = 1_500_000;
 
     function capturePage() {
         const root = document.documentElement;
         const clone = root.cloneNode(true);
         prepareMedia(clone, document.baseURI, root);
-        const html = clone.outerHTML;
+        let html = clone.outerHTML;
+        if (html.length > maxHtmlLength) {
+            // Media has already been resolved from the rendered page. Keep JSON
+            // data scripts for driver metadata and leave the article DOM intact.
+            for (const node of clone.querySelectorAll(
+                "script:not([type='application/ld+json']):not([type='application/json']), style, iframe"
+            )) {
+                if (node.tagName !== "SCRIPT" || !node.textContent.includes("ytInitialPlayerResponse")) {
+                    node.remove();
+                }
+            }
+            const comments = document.createTreeWalker(clone, NodeFilter.SHOW_COMMENT);
+            while (comments.nextNode()) comments.currentNode.nodeValue = "";
+            html = clone.outerHTML;
+        }
         // Leave room for storage and message overhead. Longer pages can be
         // retrieved by the extension engine from their original URL.
-        return {url: location.href, ...(html.length <= 1_500_000 && {html})};
+        return {url: location.href, ...(html.length <= maxHtmlLength && {html})};
     }
 
     browser.runtime.onMessage.addListener((message, sender, respond) => {

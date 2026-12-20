@@ -1,3 +1,5 @@
+import {extensionOptions} from '../extension-options.ts';
+
 (() => {
     const capturePrefix = "dalaCapture:";
     const expiryMs = 10 * 60 * 1000;
@@ -55,7 +57,7 @@
         return {url: tab.url};
     }
 
-    async function openApp(mode, captures) {
+    async function openApp(mode, captures, title = '') {
         const url = new URL(browser.runtime.getURL("app/index.html"));
         let key;
         if (captures) {
@@ -67,7 +69,10 @@
             if (expired.length) await browser.storage.local.remove(expired);
 
             key = `${capturePrefix}${now}:${crypto.randomUUID()}`;
-            await browser.storage.local.set({[key]: captures});
+            const payload = mode === "download"
+                ? {captures, title: typeof title === "string" ? title.trim() : "", options: extensionOptions(storage.savedOptions)}
+                : captures;
+            await browser.storage.local.set({[key]: payload});
             url.searchParams.set(mode, "1");
             url.searchParams.set("capture", key);
         }
@@ -79,7 +84,7 @@
         }
     }
 
-    async function openSources(mode, sources, bundle = false, captured = null) {
+    async function openSources(mode, sources, bundle = false, captured = null, title = '') {
         const tabs = await browser.tabs.query({});
         const captures = [];
         let remainingHtml = maxHtmlLength;
@@ -96,7 +101,7 @@
             }
         }
         if (!captures.length) throw new Error("Choose an HTTP or HTTPS page.");
-        await openApp(mode, bundle ? captures : captures[0]);
+        await openApp(mode, bundle ? captures : captures[0], title);
     }
 
     async function handle(message, sender) {
@@ -109,7 +114,7 @@
             await openApp("add", localCapture(url, html));
             return;
         }
-        if (sender.tab || sender.url !== browser.runtime.getURL("launch.html")) {
+        if (![browser.runtime.getURL("launch.html"), browser.runtime.getURL("popup.html")].includes(sender.url)) {
             throw new Error("This action is available from the Dala toolbar.");
         }
 

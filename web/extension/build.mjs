@@ -11,10 +11,36 @@ const site = new URL("build/site/", web);
 const sharedFiles = ["launch.html", "launch.js", "launch.css"];
 const commonLegacyFiles = [
     "chrome-shim.js", "icon.png", "keyboard-shortcut.js", "options.html", "options.js",
-    "popup.css", "popup.html", "popup.js", "queue-ui.js", "shared-forum.js"
+    "popup.css", "queue-ui.js", "shared-forum.js"
 ];
 
 await Promise.all(["index.html", "app.js", "style.css", "reader.js"].map(file => readFile(new URL(file, site))));
+
+function replaceRequired(source, original, replacement) {
+    if (!source.includes(original)) throw new Error(`Legacy extension entry point changed: ${original}`);
+    return source.replace(original, replacement);
+}
+
+const popupHtml = replaceRequired(
+    await readFile(new URL("popup.html", chrome), "utf8"),
+    '<button id="btn-options"',
+    '<button id="btn-browser-queue" class="small-btn">Reading queue &amp; books</button>\n        <button id="btn-options"'
+).replace("</body>", '<script src="popup-browser.js"></script>\n</body>');
+
+let popupScript = replaceRequired(
+    await readFile(new URL("popup.js", chrome), "utf8"),
+    'dot.title = "Server Offline";\n        showStatus("Server Offline");',
+    'dot.title = "Using the browser engine";\n        showStatus("Using the browser engine.");'
+);
+
+for (const message of ["Started in background...", "Bundle started..."]) {
+    popupScript = replaceRequired(
+        popupScript,
+        `showStatus("${message}");`,
+        `showStatus(document.getElementById("server-status").classList.contains("offline")
+            ? "Follow progress in the Dala tab." : "${message}");`
+    );
+}
 
 for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
     const output = new URL(`build/extension-${name}/`, web);
@@ -28,10 +54,27 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
             outfile: fileURLToPath(new URL("content.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
-        cp(new URL("background.js", source), new URL("background.js", output)),
         cp(site, new URL("app/", output), {recursive: true}),
-        cp(new URL("background.js", shared), new URL("engine-bridge.js", output))
+        build({
+            entryPoints: [fileURLToPath(new URL("background.js", shared))],
+            outfile: fileURLToPath(new URL("engine-bridge.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
+        build({
+            entryPoints: [fileURLToPath(new URL("popup-browser.js", shared))],
+            outfile: fileURLToPath(new URL("popup-browser.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
+        writeFile(new URL("popup.html", output), popupHtml),
+        writeFile(new URL("popup.js", output), popupScript)
     ]);
+
+    const legacyBackground = await readFile(new URL("background.js", source), "utf8");
+    await writeFile(new URL("background.js", output), replaceRequired(
+        legacyBackground,
+        'extension.openSources("download", message.urls, message.isBundle);',
+        'extension.openSources("download", message.urls, message.isBundle, null, message.title);'
+    ));
 
     const index = new URL("app/index.html", output);
     const html = await readFile(index, "utf8");
@@ -39,7 +82,7 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
 
     const manifest = JSON.parse(await readFile(new URL("manifest.json", source), "utf8"));
     manifest.description = "Save and bundle web articles as EPUBs.";
-    (manifest.action || manifest.browser_action).default_popup = "launch.html";
+    (manifest.action || manifest.browser_action).default_popup = "popup.html";
     manifest.content_scripts[0].js.push("content.js");
     if (name === "chromium") {
         manifest.background.service_worker = "worker.js";

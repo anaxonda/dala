@@ -24,6 +24,7 @@ from playwright.sync_api import sync_playwright
 BUILD = Path(__file__).resolve().parents[1] / "build"
 ARTICLE_TITLE = "An article captured by Dala"
 CAPTURED_TEXT = "This paragraph came from the rendered page."
+CAPTURED_LARGE_TEXT = "This paragraph came from the oversized rendered page."
 PAGE = f"""<!DOCTYPE html>
 <html><head><title>{ARTICLE_TITLE}</title></head>
 <body><article><h1>{ARTICLE_TITLE}</h1>
@@ -49,11 +50,15 @@ BOOKMARKLET = """() => new Promise(resolve => {
 
 class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        page = PAGE
+        if self.path.endswith("?large=1"):
+            page = PAGE.replace(b"</head>", b"<script>/*" + b"x" * 1_500_000 + b"*/</script></head>")
+            page = page.replace(CAPTURED_TEXT.encode(), CAPTURED_LARGE_TEXT.encode())
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(PAGE)))
+        self.send_header("Content-Length", str(len(page)))
         self.end_headers()
-        self.wfile.write(PAGE)
+        self.wfile.write(page)
 
     def log_message(self, *_):
         pass
@@ -69,11 +74,14 @@ def wait_for(check, timeout=15):
     raise AssertionError("Timed out waiting for the extension")
 
 
-def check_epub(data):
+def check_epub(data, title=None, captured_text=CAPTURED_TEXT):
     with zipfile.ZipFile(io.BytesIO(data)) as epub:
         assert epub.read("mimetype") == b"application/epub+zip"
         xhtml = b"".join(epub.read(name) for name in epub.namelist() if name.endswith(".xhtml"))
-        assert CAPTURED_TEXT.encode() in xhtml
+        assert captured_text.encode() in xhtml
+        if title:
+            package = next(name for name in epub.namelist() if name.endswith(".opf"))
+            assert f"<dc:title>{title}</dc:title>".encode() in epub.read(package)
 
 
 def chromium_test(url, scratch):
@@ -89,13 +97,80 @@ def chromium_test(url, scratch):
             article = context.pages[0]
             article.goto(url)
             article.wait_for_function("document.documentElement.dataset.dala === '1'")
+            worker = context.service_workers[0]
+            worker.evaluate("chrome.storage.local.set({savedOptions:{server_url:'http://127.0.0.1:9'}})")
+            article_id = worker.evaluate(
+                "async url => (await chrome.tabs.query({url}))[0].id", url
+            )
+            popup_url = worker.evaluate("chrome.runtime.getURL('popup.html')")
+            assert worker.evaluate("chrome.runtime.getManifest().action.default_popup") == "popup.html"
             with context.expect_page() as new_tab:
                 assert article.evaluate(BOOKMARKLET)
             app = new_tab.value
-            app.locator("#queue").get_by_text("✓ " + url).wait_for()
+            app.locator("#queue").get_by_text(url, exact=False).wait_for()
             with app.expect_download() as download:
                 app.locator("#download").click()
             check_epub(download.value.path().read_bytes())
+            app.locator("#queue").get_by_role("button", name=f"Remove {url} from the queue", exact=True).click()
+            app.locator("#queue li").wait_for(state="detached")
+            app.close()
+
+            large_page = context.new_page()
+            large_page.goto(url + "?large=1")
+            large_page.wait_for_function("document.documentElement.dataset.dala === '1'")
+            with context.expect_page() as new_tab:
+                assert large_page.evaluate(BOOKMARKLET)
+            app = new_tab.value
+            app.locator("#queue li").filter(has_text=url + "?large=1").get_by_text("Ready", exact=True).wait_for()
+            with app.expect_download() as download:
+                app.locator("#download").click()
+            check_epub(download.value.path().read_bytes(), captured_text=CAPTURED_LARGE_TEXT)
+            app.close()
+            large_page.close()
+
+            def open_popup():
+                popup = context.new_page()
+                popup.goto(popup_url)
+                popup.wait_for_function("typeof currentTab !== 'undefined' && currentTab !== null")
+                # The toolbar popup itself is not a tab. Keep the article active
+                # from the popup's perspective when opening its URL as a test tab.
+                popup.evaluate(
+                    "tab => { currentTab = tab; }",
+                    {"id": article_id, "url": url, "title": ARTICLE_TITLE},
+                )
+                return popup
+
+            popup = open_popup()
+            popup.locator("#server-status.offline").wait_for()
+            popup.locator("#translation-options summary").click()
+            popup.evaluate("localStorage.setItem('dala:translation-cache', '{}')")
+            popup.locator("#btn-clear-translation-cache").click()
+            popup.get_by_text("Saved translations cleared.", exact=True).wait_for()
+            assert popup.evaluate("localStorage.getItem('dala:translation-cache')") is None
+            popup.locator("#opt-translation-target").fill("")
+            popup.locator("#btn-test-translation").click()
+            popup.get_by_text("Set a target language first.", exact=True).wait_for()
+
+            popup.locator("#single-title").fill("Popup current page")
+            with context.expect_page() as converted:
+                popup.locator("#btn-download-single").click()
+            with converted.value.expect_download() as download:
+                converted.value.wait_for_load_state()
+            check_epub(download.value.path().read_bytes(), "Popup current page")
+            converted.value.close()
+
+            popup = open_popup()
+            popup.locator("#tab-queue").click()
+            popup.locator("#btn-add-tab").click()
+            popup.locator("#queue-list li").first.wait_for()
+            popup.get_by_text("Paste or edit URLs", exact=True).click()
+            popup.locator("#queue-editor").fill(url + "\n" + url + "?second=1")
+            popup.locator("#bundle-title").fill("Popup queue bundle")
+            with context.expect_page() as converted:
+                popup.locator("#btn-download-bundle").click()
+            with converted.value.expect_download() as download:
+                converted.value.wait_for_load_state()
+            check_epub(download.value.path().read_bytes(), "Popup queue bundle")
         finally:
             context.close()
 

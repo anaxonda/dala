@@ -108,7 +108,7 @@ function responseFor(url) {
 
 const local = createServer(async (request, response) => {
   const path = new URL(request.url, origin).pathname
-  const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'reader.js': 'text/javascript', 'style.css': 'text/css' }
+  const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'capture.js': 'text/javascript', 'reader.js': 'text/javascript', 'style.css': 'text/css' }
   const file = path.slice(1)
   if (!Object.hasOwn(types, file)) {
     response.writeHead(404).end()
