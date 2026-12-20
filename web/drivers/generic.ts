@@ -1,5 +1,6 @@
 import { Readability } from "@mozilla/readability"
 import createDOMPurify from "dompurify"
+import { prepareMedia } from "../media.ts"
 import { articleTitle, meta, parseHtml, plainText, webUrl } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
 
@@ -20,22 +21,15 @@ export function resolveMediaAndLinks(root: ParentNode, url: string): void {
     if (absolute) link.setAttribute("href", absolute.href)
     else link.removeAttribute("href")
   }
-  for (const image of root.querySelectorAll("img")) {
-    const current = image.getAttribute("src")
-    const lazy = ["data-src", "data-original", "data-lazy-src", "data-url"]
-      .map(name => image.getAttribute(name)).find(value => value?.trim())
-    const src = lazy && (!current || /^(?:data:|.*(?:placeholder|spacer|blank)[._-])/i.test(current)) ? lazy : current
-    if (!src) continue
-    const absolute = webUrl(src, url)
-    if (absolute) image.setAttribute("src", absolute.href)
-    else if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(src)) image.setAttribute("src", src)
-    else image.removeAttribute("src")
-  }
+  prepareMedia(root, url)
 }
 
-export function sanitizeArticle(html: string, url: string): string {
+export function sanitizeArticle(html: string, url: string, cover?: { image: Element; identity: string }): string {
   const doc = parseHtml(html)
   resolveMediaAndLinks(doc, url)
+  if (cover && !Array.from(doc.images).some(img => imageIdentity(img.getAttribute("src"), url) === cover.identity)) {
+    doc.body.prepend(cover.image)
+  }
   return createDOMPurify(window).sanitize(doc.body.innerHTML, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [
@@ -57,6 +51,23 @@ function cleanPage(doc: Document): void {
         plainText(container).length <= 2400 && !container.querySelector("article, main")) container.remove()
     else node.remove()
   }
+  const gallery = "[class*='gallery' i], [class*='carousel' i], [aria-roledescription='carousel']"
+  for (const group of doc.querySelectorAll(gallery)) {
+    if (!group.querySelector("img") || group.matches("article, main, body, html")) continue
+    // Keep offscreen slides with their captions when linearizing a gallery.
+    for (const slide of [group, ...group.querySelectorAll("*")]) {
+      if (!slide.matches("img") && !slide.querySelector("img")) continue
+      slide.removeAttribute("aria-hidden")
+      slide.removeAttribute("hidden")
+      const style = (slide as HTMLElement).style
+      style?.removeProperty("display")
+      style?.removeProperty("visibility")
+      if (!slide.matches("div, aside, ul") || slide.closest("figure")) continue
+      const section = doc.createElement("section")
+      section.append(...slide.childNodes)
+      slide.replaceWith(section)
+    }
+  }
   for (const figure of doc.querySelectorAll("figure")) {
     const credits = Array.from(figure.querySelectorAll(".Figure-credit, [class*='image-credit' i], [class*='photo-credit' i]"))
       .filter(node => !node.closest("figcaption"))
@@ -76,12 +87,31 @@ function cleanPage(doc: Document): void {
   }
 }
 
+function imageIdentity(src: string | null | undefined, url: string): string | undefined {
+  const image = webUrl(src, url)
+  if (!image) return
+  const resource = webUrl(image.searchParams.get("href"), url) ?? image
+  return resource.origin + resource.pathname
+}
+
+function editorialCover(doc: Document, url: string) {
+  const identity = imageIdentity(meta(doc, "og:image"), url)
+  if (!identity) return
+  const candidates = doc.querySelectorAll("article img[src], main img[src], [role='main'] img[src]")
+  const rendered = Array.from(candidates).find(img => imageIdentity(img.getAttribute("src"), url) === identity)
+  if (!rendered) return
+  const existingFigure = rendered.closest("figure")
+  const image = existingFigure ? existingFigure.cloneNode(true) as Element : doc.createElement("figure")
+  if (!existingFigure) image.append(rendered.cloneNode(true))
+  return { image, identity }
+}
+
 export function extractGeneric(document: Document, url: string): Extracted {
   const doc = document.cloneNode(true) as Document
   const sourceTitle = articleTitle(doc)
   const author = meta(doc, "author") || meta(doc, "article:author")
-  cleanPage(doc)
   resolveMediaAndLinks(doc, url)
+  cleanPage(doc)
   // Readability uses document.baseURI to resolve links. Ignore captured base tags.
   for (const element of doc.querySelectorAll("base")) element.remove()
   const base = doc.createElement("base")
@@ -89,11 +119,32 @@ export function extractGeneric(document: Document, url: string): Extracted {
   doc.head.prepend(base)
 
   const fallback = doc.querySelector("article, main, [role='main']") ?? doc.body
+  const cover = editorialCover(doc, url)
+  // Multi-column stories can split the body into separate sibling blocks.
+  // Readability sometimes selects only the final column.
+  const story = doc.querySelector("article")
+  const parts = Array.from(story?.querySelectorAll(".post-content") ?? [])
+    .filter(part => !part.parentElement?.closest(".post-content") && part.closest("article") === story)
+  if (story && parts.length > 1 && parts.every(part => part.querySelector("p"))) {
+    const lead = Array.from(story.querySelectorAll(":scope > header p, :scope > header img.intro-image"))
+      .filter(node => !node.closest(".byline, .author, .post-meta") && !node.parentElement?.closest("p"))
+      .map(node => node.outerHTML)
+    return {
+      title: sourceTitle || url, author,
+      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover),
+    }
+  }
   const fallbackHtml = fallback.innerHTML
+  const galleryFigures = Array.from(fallback.querySelectorAll("figure"))
+    .filter(figure => figure.querySelector("img") && figure.querySelector("figcaption")).length
   const result = new Readability(doc, { keepClasses: true }).parse()
+  const content = result?.content
+  const retainedCaptions = content?.match(/<figcaption\b/gi)?.length ?? 0
+  // Readability can select the short introduction and drop the body of a photo essay.
+  const useGallery = fallback !== doc.body && galleryFigures >= 3 && retainedCaptions < galleryFigures / 2
   return {
     title: result?.title || sourceTitle || url,
     author: result?.byline || author,
-    html: sanitizeArticle(result?.content || fallbackHtml, url),
+    html: sanitizeArticle(useGallery ? fallbackHtml : content || fallbackHtml, url, cover),
   }
 }

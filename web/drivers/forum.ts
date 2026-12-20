@@ -3,10 +3,10 @@ import { resolveMediaAndLinks } from "./generic.ts"
 import { articleTitle, escapeHtml, parseHtml, plainText, readResponse, webUrl } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
 
-const postSelector = "article.message, article.message--post, li.message"
+const postSelector = "article.message, article.message--post, li.message, .crawler-post, .topic-post"
 
 export function isForum(document: Document): boolean {
-  return !!document.querySelector('[data-template="thread_view"], article.message--post, li.message .messageContent')
+  return !!document.querySelector('[data-template="thread_view"], article.message--post, li.message .messageContent, .crawler-post .post[itemprop="text"], .topic-post .cooked')
 }
 
 function pageNumber(url: URL): number | undefined {
@@ -51,7 +51,7 @@ export async function extractForum(
     seenUrls.add(url.href)
     const posts: Post[] = []
     for (const post of doc.querySelectorAll(postSelector)) {
-      const body = post.querySelector(".message-body, .message-content, .messageContent, .bbWrapper")
+      const body = post.querySelector('.message-body, .message-content, .messageContent, .bbWrapper, .post[itemprop="text"], .cooked')
       if (!body) continue
       const safeBody = body.cloneNode(true) as Element
       for (const controls of safeBody.querySelectorAll("button, .message-actionBar, .actionBar, .bbCodeBlock-expandLink")) {
@@ -67,7 +67,7 @@ export async function extractForum(
         anchors.set(numeric, anchor)
         anchors.set(`post-${numeric}`, anchor)
       }
-      const author = plainText(post.querySelector(".username, .author")) ||
+      const author = plainText(post.querySelector('.username, .author, .creator [itemprop="name"], .names .first')) ||
         post.getAttribute("data-author") || "Anonymous"
       const time = post.querySelector("time")
       posts.push({ id: anchor, author: author.replace(/,$/, ""), date: time?.getAttribute("datetime") || plainText(time), body: safeBody })

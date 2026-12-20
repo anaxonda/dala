@@ -55,6 +55,20 @@ test("reads Hacker News through Algolia and extracts an external linked article"
   assert.match(article.html, /A useful comment/)
 })
 
+test("preserves captured same-site Hacker News comment pages without the API", async () => {
+  const url = "https://news.ycombinator.com/item?id=9"
+  const next = url + "&p=2"
+  const comments = (text: string) => `<table class="comment-tree"><tr class="comtr"><td>${text}</td></tr></table>`
+  const article = await extract({
+    url,
+    html: '<title>Hacker News example</title>' + comments("First page") +
+      '<a href="item?id=9&p=2" class="morelink">More</a>',
+    responses: { [next]: comments("Additional discussion") },
+  })
+  assert.match(article.html, /First page/)
+  assert.match(article.html, /Additional discussion/)
+})
+
 test("replays the Reddit listing and decodes comments while keeping reply nesting", async () => {
   const article = await extract(await fixture("reddit"))
   assert.equal(article.title, "Recording rainfall")
@@ -186,4 +200,28 @@ test("cleans publisher navigation and strips active content in article fragments
 test("rejects unreadable captures and non-web source URLs", async () => {
   await assert.rejects(extract({ url: "https://example.org/" }), /No readable content/)
   await assert.rejects(extract({ url: "file:///etc/hosts" }), /valid HTTP or HTTPS/)
+})
+
+test("keeps both columns and figures of one story, excluding unrelated cards", async () => {
+  const article = await extract({
+    url: "https://example.org/space/",
+    html: `<main><article><header><h1>Outer space</h1><p>Overview</p><img class="intro-image" src="/lead.jpg"></header><div class="post-content post-content-double">
+      <p>The first half.</p><figure><img src="/view.jpg"><figcaption>First view</figcaption></figure>
+      </div><aside>Related</aside><div class="post-content post-content-double"><p>The second half.</p></div>
+      </article><article><div class="post-content"><p>Another story</p></div></article></main>`,
+  })
+  assert.match(article.html, /Overview[\s\S]*lead\.jpg[\s\S]*first half[\s\S]*First view[\s\S]*second half/)
+  assert.doesNotMatch(article.html, /Related|Another story/)
+})
+
+test("keeps the full Discourse discussion instead of selecting a linked preview", async () => {
+  const article = await extract({
+    url: "https://example.org/t/thread/3",
+    html: `<title>Thread</title><div class="crawler-post" id="post_1">
+      <span class="creator"><span itemprop="name">First</span></span>
+      <div class="post" itemprop="text"><p>Original post</p><article>Preview</article></div></div>
+      <div class="crawler-post" id="post_2"><div class="post" itemprop="text"><p>Reply</p></div></div>`,
+  })
+  assert.equal(parse(article.html).querySelectorAll(".forum-post").length, 2)
+  assert.match(article.html, /First[\s\S]*Original post[\s\S]*Reply/)
 })

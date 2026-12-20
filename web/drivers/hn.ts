@@ -1,6 +1,6 @@
 import type { Capture, Fetcher } from "../types.ts"
 import {
-  articleTitle, commentsHtml, escapeHtml, plainText, readJson, webUrl,
+  articleTitle, commentsHtml, escapeHtml, parseHtml, plainText, readJson, readResponse, webUrl,
 } from "./shared.ts"
 import type { Comment, Extracted, LinkedArticle } from "./shared.ts"
 
@@ -38,6 +38,19 @@ export async function extractHn(
   if (!story?.title) {
     const title = plainText(document?.querySelector(".titleline > a")) || articleTitle(document)
     const body = Array.from(document?.querySelectorAll(".toptext, .comment-tree .comtr") ?? [])
+    let current = document
+    let url = new URL(capture.url)
+    const seen = new Set([url.href])
+    while (current && seen.size <= 10) {
+      const next = webUrl(current.querySelector(".morelink[href]")?.getAttribute("href"), url.href)
+      if (!next || next.origin !== url.origin || seen.has(next.href)) break
+      seen.add(next.href)
+      const html = await readResponse(capture, next.href, fetcher)
+      if (!html) break
+      current = parseHtml(html)
+      url = next
+      body.push(...current.querySelectorAll(".comment-tree .comtr"))
+    }
     if (title && body.length) return { title, html: body.map(row => row.outerHTML).join("") }
     return
   }

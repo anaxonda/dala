@@ -1,0 +1,228 @@
+import createDOMPurify from "dompurify"
+import type { Capture, Fetcher } from "./types.ts"
+
+// The bookmarklet serializes this function. Keep its dependencies inside the function.
+export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNode): void {
+  function imageUrl(value: string | null | undefined): string | undefined {
+    value = value?.trim()
+    if (!value || value.startsWith("#")) return
+    if (/^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/i.test(value)) return value
+    try {
+      const absolute = new URL(value, url)
+      if (/^https?:$/.test(absolute.protocol) && !absolute.username && !absolute.password) return absolute.href
+    } catch { /* Invalid media URL. */ }
+  }
+
+  function pickSrcset(value: string | null): string | undefined {
+    if (!value) return
+    // A URL token can contain commas, e.g. inside a data URI or CDN transform.
+    let best: { src: string; size: number } | undefined
+    for (const match of value.matchAll(/([^\s,][^\s]*)(?:\s+([\d.]+)[wx])?\s*(?:,|$)/g)) {
+      const src = imageUrl(match[1].replace(/,+$/, ""))
+      const size = Number(match[2] || 1)
+      if (src && (!best || size > best.size)) best = { src, size }
+    }
+    return best?.src
+  }
+
+  function sourceSet(source: Element): string | undefined {
+    return pickSrcset(source.getAttribute("data-srcset") || source.getAttribute("data-lazy-srcset") ||
+      source.getAttribute("srcset"))
+  }
+
+  function placeholder(src: string | undefined, hasAlternate: boolean): boolean {
+    return !src || /(?:placeholder|spacer|transparent|blank|loading)[._/-]/i.test(src) ||
+      (hasAlternate && src.startsWith("data:") && src.length < 512)
+  }
+
+  const doc = root.ownerDocument ?? root as Document
+  const liveNodes = new Map<Element, Element>()
+  if (liveRoot) {
+    const originals = liveRoot.querySelectorAll("*")
+    for (const [index, node] of Array.from(root.querySelectorAll("*")).entries()) {
+      if (originals[index]) liveNodes.set(node, originals[index])
+    }
+  }
+
+  for (const noscript of root.querySelectorAll("noscript")) {
+    const container = doc.createElement("template")
+    container.innerHTML = noscript.innerHTML
+    const fallback = container.content.querySelector("img")
+    if (!fallback || container.content.querySelectorAll("img").length !== 1 ||
+        container.content.textContent?.trim()) continue
+    const previous = noscript.previousElementSibling
+    const previousImage = previous?.matches("img") ? previous : previous?.querySelector("img")
+    if (previousImage && !placeholder(imageUrl(previousImage.getAttribute("src")), true)) continue
+    const media = fallback.closest("picture") ?? fallback
+    if (previousImage && previous?.matches("img,picture")) previous.replaceWith(media)
+    else if (previousImage) previousImage.replaceWith(media)
+    else noscript.replaceWith(media)
+  }
+
+  for (const svg of root.querySelectorAll("svg")) {
+    if (svg.parentElement?.closest("svg")) continue
+    // A caption belongs to the figure, not necessarily to every icon inside it.
+    if (svg.closest("nav, button, [role='button'], [class~='logo'], [class*='-logo' i], [class^='logo-' i]") ||
+        svg.matches("[aria-hidden='true'], .icon, .lucide")) continue
+    const label = svg.getAttribute("aria-label") ?? svg.querySelector("title")?.textContent ??
+      svg.querySelector("desc")?.textContent
+    const live = liveNodes.get(svg)?.getBoundingClientRect()
+    const explicitSize = [svg.getAttribute("width"), svg.getAttribute("height")]
+    if (explicitSize.every(value => value && /^\d+(?:px)?$/.test(value) && parseInt(value, 10) < 48)) continue
+    const viewBox = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number)
+    const width = live?.width || parseFloat(svg.getAttribute("width") ?? "") || viewBox?.[2] || 0
+    const height = live?.height || parseFloat(svg.getAttribute("height") ?? "") || viewBox?.[3] || 0
+    const figure = svg.closest("figure")
+    if ((width < 48 || height < 48) && !(figure && (label || figure.querySelector("figcaption")))) continue
+    const img = doc.createElement("img")
+    img.alt = label?.trim() || ""
+    img.setAttribute("src", "data:image/svg+xml," + encodeURIComponent(new window.XMLSerializer().serializeToString(svg)))
+    svg.replaceWith(img)
+  }
+
+  for (const img of root.querySelectorAll("img")) {
+    const live = liveNodes.get(img) as HTMLImageElement | undefined
+    const picture = img.closest("picture")
+    const pictureSrc = Array.from(picture?.querySelectorAll("source") ?? [])
+      .filter(source => {
+        const media = source.getAttribute("media")
+        const type = source.getAttribute("type")
+        if (type && !/^image\/(?:jpeg|png|gif|webp|avif|svg\+xml)$/i.test(type)) return false
+        return !media || (live ? window.matchMedia(media).matches : !/max-width/i.test(media))
+      })
+      .map(sourceSet).find(Boolean)
+    const responsive = pictureSrc || sourceSet(img)
+    const lazy = ["data-src", "data-original", "data-lazy-src", "data-url", "data-actualsrc",
+      "data-original-src", "data-image-src", "data-hi-res-src"]
+      .map(name => imageUrl(img.getAttribute(name))).find(Boolean)
+    const rendered = imageUrl(live?.currentSrc)
+    const original = imageUrl(img.getAttribute("src"))
+    const alternate = responsive || lazy
+    if (!alternate && img.getAttribute("alt") === "" && /^data:image\//i.test(img.getAttribute("src") ?? "") &&
+        /(?:^|[-\s])placeholder(?:\s|$)/i.test(img.className)) {
+      img.remove()
+      continue
+    }
+    const src = !placeholder(rendered, Boolean(alternate)) ? rendered :
+      responsive || (placeholder(original, Boolean(lazy)) ? lazy || original : original) || rendered
+    if (src) img.setAttribute("src", src)
+    else img.removeAttribute("src")
+    const fallback = [imageUrl(img.getAttribute("data-dala-image-fallback")), original, lazy, responsive]
+      .find(candidate => candidate && candidate !== src && !placeholder(candidate, true))
+    if (fallback) img.setAttribute("data-dala-image-fallback", fallback)
+    else img.removeAttribute("data-dala-image-fallback")
+    for (const attr of Array.from(img.attributes)) {
+      if (attr.name === "srcset" || attr.name === "sizes" || attr.name === "loading" ||
+          (attr.name.startsWith("data-") && attr.name !== "data-dala-image-fallback")) img.removeAttribute(attr.name)
+    }
+    if (picture) picture.replaceWith(img)
+  }
+
+  for (const node of root.querySelectorAll(
+    "[style], article, article *, main, main *, [role='main'], [role='main'] *, figure, figure *, [role='img']",
+  )) {
+    if (node.closest("nav, footer, form, button, svg, [role='toolbar'], .crayon-tools, .crayon-button-icon") || node.matches("img, script, style")) continue
+    const header = node.closest("header")
+    if (header && !header.closest("main, article, [role='main']")) continue
+    const live = liveNodes.get(node)
+    if (!live && !node.hasAttribute("style")) continue
+    const inline = (node as HTMLElement).style?.backgroundImage
+    const computed = live && window.getComputedStyle(live).backgroundImage
+    const declaration = node.getAttribute("style")?.match(/(?:^|;)\s*background(?:-image)?\s*:\s*((?:url\([^)]+\)|[^;])+)/i)?.[1]
+    const background = inline || (computed && computed !== "none" && computed) || declaration
+    if (!background || !background.includes("url(")) continue
+    const images = new Set(Array.from(node.querySelectorAll("img[src]"), image => image.getAttribute("src")))
+    const added = doc.createDocumentFragment()
+    for (const match of background.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)/gi)) {
+      const src = imageUrl(match[1] || match[2] || match[3])
+      if (!src || images.has(src)) continue
+      images.add(src)
+      const img = doc.createElement("img")
+      img.alt = node.getAttribute("aria-label") || node.getAttribute("title") || ""
+      img.setAttribute("src", src)
+      added.append(img)
+    }
+    node.prepend(added)
+  }
+}
+
+const supported = /^image\/(jpeg|png|gif|webp|avif|svg\+xml)$/
+
+function detectImageType(bytes: Uint8Array): string | undefined {
+  const header = String.fromCharCode(...bytes.subarray(0, 32))
+  if (header.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
+  if (header.startsWith("\xff\xd8\xff")) return "image/jpeg"
+  if (/^GIF8[79]a/.test(header)) return "image/gif"
+  if (header.startsWith("RIFF") && header.slice(8, 12) === "WEBP") return "image/webp"
+  if (header.slice(4, 8) === "ftyp" && /avif|avis/.test(header.slice(8))) return "image/avif"
+  const text = new TextDecoder().decode(bytes.subarray(0, 1024))
+  if (/^\s*(?:<\?xml[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) return "image/svg+xml"
+}
+
+function sanitizeSvg(bytes: Uint8Array): Uint8Array | undefined {
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml")
+  if (doc.documentElement.localName !== "svg" || doc.querySelector("parsererror")) return
+  const clean = createDOMPurify(window).sanitize(doc.documentElement, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ["a", "style", "script", "image", "feImage", "foreignObject", "animate", "set"],
+    FORBID_ATTR: ["style", "xml:base"],
+    ALLOW_DATA_ATTR: false,
+    RETURN_DOM_FRAGMENT: true,
+  }) as DocumentFragment
+  const svg = clean.querySelector("svg")
+  if (!svg?.children.length) return
+  for (const node of [svg, ...svg.querySelectorAll("*")]) {
+    for (const attr of Array.from(node.attributes)) {
+      const value = attr.value.trim()
+      if (value.includes("\\") || (attr.localName === "href" && !value.startsWith("#")) ||
+          (/url\s*\(/i.test(value) && !/^url\(\s*#[\w:.-]+\s*\)$/i.test(value))) {
+        node.removeAttributeNode(attr)
+      }
+    }
+  }
+  return new TextEncoder().encode(new window.XMLSerializer().serializeToString(svg))
+}
+
+export async function imageData(src: string, page: Capture, fetcher?: Fetcher) {
+  const data = page.images?.[src] ?? src
+  let bytes: Uint8Array<ArrayBuffer>
+  let type: string | undefined
+  const inline = /^data:(image\/[^;,]+)(;base64)?,([\s\S]*)$/i.exec(data)
+  if (inline) {
+    type = inline[1].toLowerCase()
+    if (!supported.test(type)) return
+    bytes = inline[2]
+      ? Uint8Array.from(atob(inline[3]), character => character.charCodeAt(0))
+      : new TextEncoder().encode(decodeURIComponent(inline[3]))
+  } else {
+    if (!fetcher || !/^https?:\/\//i.test(src)) return
+    const response = await fetcher(src)
+    if (!response.ok) return
+    type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
+    if (type === "image/jpg" || type === "image/pjpeg") type = "image/jpeg"
+    if (type && !supported.test(type) && type !== "application/octet-stream" && type !== "binary/octet-stream") return
+    bytes = new Uint8Array(await response.arrayBuffer())
+    if (!type || !supported.test(type)) type = detectImageType(bytes)
+    if (!type) return
+  }
+  if (type === "image/svg+xml") {
+    const sanitized = sanitizeSvg(bytes)
+    if (sanitized?.length) return { type, bytes: sanitized, extension: "svg" }
+    return
+  }
+  if (type === "image/avif") {
+    const image = await createImageBitmap(new Blob([bytes], { type }))
+    try {
+      const canvas = document.createElement("canvas")
+      canvas.width = image.width
+      canvas.height = image.height
+      canvas.getContext("2d")?.drawImage(image, 0, 0)
+      const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve))
+      if (png?.size) return { type: "image/png", bytes: new Uint8Array(await png.arrayBuffer()), extension: "png" }
+    } finally {
+      image.close()
+    }
+    return
+  }
+  if (bytes.length) return { type, bytes, extension: type.slice(6) }
+}
