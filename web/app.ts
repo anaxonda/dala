@@ -15,7 +15,7 @@ const network = (url:string)=>{
   if (!/^https?:\/\//i.test(url)) throw Error('Only web links are supported.')
   return fetch(url,{credentials:extension?'include':'omit',signal:AbortSignal.timeout(20000)})
 }
-type Queued = Capture & { added?:number, article?:Article }
+type Queued = Capture & { added?:number, article?:Article, missingLinkedArticle?:string }
 let queue:Queued[] = [], books:Book[] = []
 let persistent = true
 const channel = typeof BroadcastChannel==='function' ? new BroadcastChannel('dala') : undefined
@@ -40,6 +40,9 @@ function report(e:unknown) {
 function omission(count:number) {
   return count===1 ? '1 image left out' : count+' images left out'
 }
+function needsCapture(page:Queued) {
+  return !page.html && !page.article
+}
 function render() {
   $('queue').replaceChildren(...queue.map(page=>{
     const row=document.createElement('li')
@@ -47,21 +50,44 @@ function render() {
     link.href=page.url
     link.target='_blank'
     link.rel='noopener noreferrer'
-    link.textContent=(page.html||page.article?'✓ ':'Open and add · ')+page.url
-    row.append(link)
+    link.textContent=page.url
+    const state=document.createElement('span')
+    state.className='queue-state'
+    state.textContent=needsCapture(page)?'Needs capture':'Ready'
+    const source=document.createElement('div')
+    source.className='queue-source'
+    source.append(state,link)
+    const remove=action('Remove',async()=>{
+      await records('queue',page.url).catch(e=>{ if(persistent) throw e })
+      queue=queue.filter(p=>p!==page)
+      if(persistent) channel?.postMessage('queue')
+      render()
+    })
+    remove.setAttribute('aria-label','Remove '+page.url+' from the queue')
+    row.append(source,remove)
     if(page.missing && page.missing>0){
       const warning=document.createElement('small')
       warning.textContent=omission(page.missing)+(extension?'. Try reloading the article.':'. Try adding this page with the extension.')
       row.append(warning)
     }
-    row.append(action('Remove',async()=>{
-      await records('queue',page.url).catch(e=>{ if(persistent) throw e })
-      queue=queue.filter(p=>p!==page)
-      if(persistent) channel?.postMessage('queue')
-      render()
-    }))
+    const missingUrl=page.article?.missingLinkedArticle ?? page.missingLinkedArticle
+    if(missingUrl && /^https?:\/\//i.test(missingUrl)){
+      const warning=document.createElement('small')
+      const articleLink=document.createElement('a')
+      articleLink.href=missingUrl
+      articleLink.target='_blank'
+      articleLink.rel='noopener noreferrer'
+      articleLink.textContent='Open linked article'
+      warning.append('Hacker News discussion is ready. Dala couldn’t save the linked article. ',articleLink,
+        extension?' and add it from the extension.':' and use Add to Dala to include it separately.')
+      row.append(warning)
+    }
     return row
   }))
+  const needsChecklist=queue.some(needsCapture)
+  $('checklist-help').hidden=!needsChecklist
+  if(needsChecklist) $('queue').setAttribute('aria-describedby','checklist-help')
+  else $('queue').removeAttribute('aria-describedby')
   $('books').replaceChildren(...books.map(book=>{
     const row=document.createElement('li')
     const title=document.createElement('span')
@@ -86,6 +112,7 @@ async function add(page:Queued) {
     // Sidebars and tracking pixels can fail to load without affecting the book.
     // Count only images in the article that the writer will receive.
     const article=await extract(page)
+    page.missingLinkedArticle=article.missingLinkedArticle
     const body=new DOMParser().parseFromString(article.html,'text/html')
     const images=page.images
     page.missing=Array.from(body.images).filter(img=>{
@@ -108,50 +135,72 @@ async function save(title:string,bytes:ArrayBuffer) {
   render()
 }
 async function addLinks(){
-  for(const raw of $('links').value.trim().split(/\s+/).filter(Boolean)){
-    const url=new URL(raw)
+  const urls=new Set($('links').value.trim().split(/\s+/).filter(Boolean).map(raw=>{
+    try {
+      const url=new URL(raw)
+      if(['http:','https:'].includes(url.protocol) && !url.username && !url.password) return url.href
+    } catch { /* Report the invalid entry below. */ }
+    $('links').setAttribute('aria-invalid','true')
+    $('links').focus()
+    throw Error('Enter a full HTTP or HTTPS link for '+raw+'.')
+  }))
+  for(const href of urls){
+    if(queue.some(page=>page.url===href && !needsCapture(page))) continue
+    const url=new URL(href)
     const page:Queued={url:url.href}
-    if(extension || (url.hostname==='news.ycombinator.com' && url.pathname==='/item')){
+    if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
       try { page.article=await extract(page,network) }
       catch { /* Keep a checklist entry so the user can add the rendered page. */ }
     } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
-      const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
-      if(res.ok) page.html=await res.text()
+      try {
+        const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
+        if(res.ok) page.html=await res.text()
+      } catch { /* A failed fetch still belongs in the checklist. */ }
     }
     await add(page)
   }
   $('links').value=''
-  status(queue.some(p=>!p.html&&!p.article)?'Open each unchecked link and use Add to Dala.':'Pages added.')
+  if(urls.size) status(queue.some(needsCapture)?'Check the queue for pages that need capture.':'Pages added.')
+}
+
+async function queueAction(run:()=>Promise<void>) {
+  $('add').disabled=$('download').disabled=$('links').readOnly=true
+  try {
+    await run()
+  } catch (error) {
+    report(error)
+  } finally {
+    $('add').disabled=$('download').disabled=$('links').readOnly=false
+  }
 }
 
 async function convert(pages:Queued[]) {
-  $('download').disabled=true
-  try {
-    if(!pages.length) throw Error('Add pages to the queue first.')
-    const provider=$('translation').value
-    const language=$('language').value
-    const chapters=[]
-    for(const page of pages){
-      if(!extension && !page.html && !page.article) throw Error('Open '+page.url+' and use Add to Dala first.')
-      status('Preparing '+page.url)
-      let article=page.article ?? await extract(page,extension?network:undefined)
-      if(provider) article=await translate(article,{provider,language,model:$('model').value,key:$('key').value,endpoint:$('endpoint').value})
-      chapters.push({article,page})
-    }
-    const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
-    const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
-    download(bytes,title+'.epub')
-    for(const [index,page] of pages.entries()){
-      const row=queue.find(q=>q.url===page.url && q.added===page.added)
-      const count=missingByChapter[index]
-      if(!row || (row.missing??0)===count) continue
-      row.missing=count
-      if(persistent) await records('queue',row)
-    }
-    if(persistent) channel?.postMessage('queue')
-    await save(title,bytes)
-    status('EPUB ready.'+(missing?' '+omission(missing)+'.':''))
-  } finally { $('download').disabled=false }
+  if(!pages.length) throw Error('Add pages to the queue first.')
+  if(pages.some(needsCapture)) throw Error('Open and add the pages marked “Needs capture” before downloading.')
+  const provider=$('translation').value
+  const language=$('language').value
+  const chapters=[]
+  for(const page of pages){
+    status('Preparing '+page.url)
+    let article=page.article ?? await extract(page,extension?network:undefined)
+    if(provider) article=await translate(article,{provider,language,model:$('model').value,key:$('key').value,endpoint:$('endpoint').value})
+    chapters.push({article,page})
+  }
+  const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
+  const {bytes,missing,missingByChapter}=await makeBook(title,chapters,extension?network:undefined,provider?language:'und')
+  download(bytes,title+'.epub')
+  for(const [index,page] of pages.entries()){
+    const row=queue.find(q=>q.url===page.url && q.added===page.added)
+    const count=missingByChapter[index]
+    const missingLinkedArticle=chapters[index].article.missingLinkedArticle
+    if(!row || ((row.missing??0)===count && row.missingLinkedArticle===missingLinkedArticle)) continue
+    row.missing=count
+    row.missingLinkedArticle=missingLinkedArticle
+    if(persistent) await records('queue',row)
+  }
+  if(persistent) channel?.postMessage('queue')
+  await save(title,bytes)
+  status('EPUB ready.'+(missing?' '+omission(missing)+'.':''))
 }
 
 async function openFile(file:File) {
@@ -173,8 +222,12 @@ $('export').onclick=async()=>{
   books.forEach((b,i)=>zip.file(i+'/'+b.title.replace(/[\\/]/g,'_')+'.epub',b.bytes))
   download(await zip.generateAsync({type:'arraybuffer'}),'dala-library.zip')
 }
-$('add').onclick=()=>addLinks().catch(report)
-$('download').onclick=()=>convert([...queue]).catch(report)
+$('add').onclick=()=>queueAction(addLinks)
+$('links').oninput=()=>$('links').removeAttribute('aria-invalid')
+$('download').onclick=()=>queueAction(async()=>{
+  await addLinks()
+  await convert([...queue])
+})
 $('translation').onchange=()=>{
   const provider=$('translation').value
   $('key').value=''
@@ -230,6 +283,7 @@ async function start(){
   $('install').hidden=true
   $('install-link').hidden=true
   $('hint').textContent='Paste links or add pages from the Dala extension.'
+  $('checklist-help').textContent='Dala couldn’t fetch these links. Open each page marked “Needs capture” and use the Dala extension to add it.'
   const key=params.get('capture')
   if(!key?.startsWith('dalaCapture:')) return
   const api=(globalThis as any).browser ?? (globalThis as any).chrome
@@ -240,7 +294,7 @@ async function start(){
   for(const p of pages) await add(p)
   await storage.remove(key)
   history.replaceState(null,'',location.pathname)
-  if(params.has('download')) await convert(pages)
+  if(params.has('download')) await queueAction(()=>convert(pages))
   else status('Added ✓ ('+queue.length+' in queue)')
 }
 start().catch(report)

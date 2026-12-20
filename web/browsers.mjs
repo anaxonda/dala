@@ -11,7 +11,7 @@ const serve=async(req,res)=>{
     return
   }
   const asset=path.startsWith('/media/marker')?'marker.png':'page.html'
-  const site=/^\/(index.html|app.js|reader.js|style.css)$/.test(path)
+  const site=/^\/(index.html|app.js|capture.js|reader.js|style.css)$/.test(path)
   const file=site?'build/site'+path:'../tests/fixtures/golden/generic/'+asset
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html')
   const body=await readFile(file)
@@ -24,9 +24,10 @@ const serve=async(req,res)=>{
   } else res.end(body)
 }
 const server=createServer(serve), articles=createServer(serve)
-await new Promise(resolve=>articles.listen(8798,"127.0.0.1",resolve))
-await new Promise(resolve=>server.listen(8797,'127.0.0.1',resolve))
-const origin='http://127.0.0.1:8797'
+const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)))
+const [sitePort,articlePort]=await Promise.all([listen(server),listen(articles)])
+const origin='http://127.0.0.1:'+sitePort
+const articleOrigin='http://127.0.0.1:'+articlePort
 try {
   for(const engine of [chromium,firefox,webkit]){
     if(process.argv.length>2&&!process.argv.includes(engine.name()))continue
@@ -81,7 +82,7 @@ try {
           if(touch) await page.getByRole('button',{name:'Open Dala to add this page'}).click()
         }
         for(const name of ['second','first']){
-          await page.goto('http://127.0.0.1:8798/'+name)
+          await page.goto(articleOrigin+'/'+name)
           const loaded=[]
           page.on('response',response=>loaded.push(new URL(response.url()).pathname))
           const popup=context.waitForEvent('page')
@@ -103,14 +104,37 @@ try {
         assert.match(await site.locator('#queue a').first().innerText(),/second/)
         assert.match(await site.locator('#queue li').first().innerText(),/1 image left out/)
         assert.equal(await site.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+        const uncaptured=articleOrigin+'/uncaptured'
+        await site.fill('#links',uncaptured)
+        await site.getByRole('button',{name:'Download EPUB',exact:true}).click()
+        await site.getByText('Open and add the pages marked “Needs capture” before downloading.').waitFor()
+        assert.equal(await site.locator('#links').inputValue(),'')
+        assert.match(await site.locator('#queue li').last().innerText(),/Needs capture/)
+        assert.match(await site.locator('#checklist-help').innerText(),/CORS.*Add to Dala.*extension/)
+        await site.getByRole('button',{name:'Remove '+uncaptured+' from the queue'}).click()
+        await site.locator('#checklist-help').waitFor({state:'hidden'})
+
+        const hn='https://news.ycombinator.com/item?id=42'
+        const linked='https://example.org/linked-news-article'
+        await context.route('https://hn.algolia.com/api/v1/items/42',route=>route.fulfill({
+          headers:{'access-control-allow-origin':'*'},
+          json:{title:'Pasted Hacker News story',url:linked,children:[{author:'reader',text:'Discussion included in the EPUB.'}]},
+        }))
+        await context.route(linked,route=>route.abort())
+        await site.fill('#links',hn)
         await site.fill('#title','Streams & rivers')
         const downloaded=site.waitForEvent('download')
         await site.click('#download')
         const zip=await JSZip.loadAsync(await readFile(await (await downloaded).path()))
+        const hnRow=site.locator('#queue li').filter({hasText:hn})
+        assert.match(await hnRow.innerText(),/Hacker News discussion is ready. Dala couldn’t save the linked article./)
+        assert.equal(await hnRow.getByRole('link',{name:'Open linked article'}).getAttribute('href'),linked)
+        assert.equal(await site.locator('#links').inputValue(),'')
         assert.equal(await zip.file('mimetype').async('text'),'application/epub+zip')
-        const chapters=(await Promise.all(zip.file(/^c\d+\.xhtml$/).map(entry=>entry.async('text')))).join('')
+        const chapters=(await Promise.all(zip.file(/\.xhtml$/).map(entry=>entry.async('text')))).join('')
         assert.match(chapters,/marker/i)
         assert.match(chapters,/<img[^>]*alt="Fallback illustration"/)
+        assert.match(chapters,/Discussion included in the EPUB/)
         assert.ok(zip.file('img0.png'))
         await site.reload()
         await site.getByText('Read',{exact:true}).click()
@@ -125,13 +149,13 @@ try {
         await site.waitForSelector('#books li')
         await site.locator('#settings summary').click()
         await site.uncheck('#persist')
-        await page.goto('http://127.0.0.1:8798/transient-one')
+        await page.goto(articleOrigin+'/transient-one')
         const transient=context.waitForEvent('page')
         await run()
         const receiver=await transient
         await receiver.getByText('Added ✓ (1 in queue)',{exact:true}).waitFor()
         // A second article in another origin must find the same named receiver.
-        await page.goto('http://localhost:8798/transient-two')
+        await page.goto('http://localhost:'+articlePort+'/transient-two')
         await run()
         try {
           await receiver.getByText('Added ✓ (2 in queue)',{exact:true}).waitFor()
