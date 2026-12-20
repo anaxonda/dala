@@ -1,3 +1,11 @@
+## 2026-12-20 · Owner review in progress
+
+The supplied HN 50945257 master EPUB is now an additional acceptance case. Test linked article success in the extension and blocked CORS on a pasted link. Preserve comments, navigation and explicit missing-content guidance. Sync the reader from bitextual-epub 091262e and show book details and plain-book controls. Baseline Python passed 472 tests. Live Medium returned HTTP 403, so an additional WordPress article keeps the live cohort at 20.
+
+## 2026-12-20 · Round 3 plan
+
+The merge gate is 98% median four-word coverage per browser path, no unexplained loss of article images, equivalent chapter order, navigation and metadata, unchanged normalized Python CLI and server output against master, and a green test suite. Separate blocked requests and recorded fixtures from live results. Loader owns capture and CSP fallback, queue owns paste UX, reference owns Python comparisons, replay owns the live three-way corpus, fixtures owns recorded browser downloads. Lead owns the report, sample regeneration, screenshots, review, performance and deployment. No Google translation traffic or master changes.
+
 ## 2026-12-20 · Second round verification
 
 [Pages deployment 50671668801](https://github.com/anaxonda/dala/actions/runs/50671668801) published aa12dfe from browser-engine. The live HTML, app, reader and stylesheet matched the local build byte for byte. Python passed 472 tests. TypeScript passed type checking and 34 tests. Chromium, Firefox and WebKit passed at 1280 and 390 pixels. Unpacked Chromium and Firefox each downloaded an EPUB containing rendered text. The Chrome ZIP, unsigned Firefox XPI and installer archive passed integrity checks. Removed local builds, dependencies, captures and test caches after verification. Free space was 12 GB on /home and 5.6 GB on /tmp.
