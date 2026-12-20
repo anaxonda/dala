@@ -1,3 +1,13 @@
+## 2026-12-20 · Bookmarklet decision before the full parity rerun
+
+[Feasibility decision](bookmarklet-feasibility.md) · [21 fresh rows](bookmarklet-results.md) · [Local EPUBs and picture evidence](../parity-out/bookmarklet/index.html)
+
+Defer the image Worker. The bookmarklet delivered 20 books, one by file. Counting the failed Smithsonian capture as zero, it retained 90.5% of master words. Page scripts could read 127 of 144 master pictures. The EPUBs matched 104. A relay could add at most seven directly, leaving absent article content and readable pictures lost in processing. Keep the merge on hold.
+
+Local browser-engine commits f9d05a1, 8c38257 and 1b74ba8 cover article media, settling, isolation recovery and virtualized replies. No deployment, push, Cloudflare resource or translation run. Pushing web changes would trigger Pages. The broader five-path rerun is still pending. Preserve the original five-path evidence separately.
+
+Survey harness 528bf5b. Verified 41 EPUB archives, 20 diff pages and the local evidence links. The Python suite passed 481 tests. The new report test and all three image matcher tests also passed together. Web unit and TypeScript checks passed, as did Chromium CSP and lazy-page tests and Chromium and Firefox at desktop and phone widths. Three local archives passed ZIP validation. The Firefox package is unsigned.
+
 ## 2026-12-20 · Setup pin and shared reader deployed
 
 [Deployment](https://github.com/anaxonda/dala/actions/runs/50692706155) **83c9e0aa6156ed41707026d23a3a143cf659dd80**. All files below were verified byte for byte on Pages. Later parity deployments will advance the live module. [API and setup instructions](bundle-api.md#setup-check).

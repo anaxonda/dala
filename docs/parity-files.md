@@ -1,5 +1,7 @@
 # Finished EPUBs
 
+The [bookmarklet rerun](bookmarklet-results.md) compares new default books against fresh master popup books. See the [feasibility decision](bookmarklet-feasibility.md). The original five-path matrix below remains grouped by download time.
+
 The left book is the reference. Each cell links to the local evidence. Open the row to download the books and see UTC timing and failures. A verdict describes the reading result. The member inventory records exact differences even when the reading verdict is the same.
 
 The [local review desk](../parity-out/index.html) and EPUBs are gitignored. Open the links in the local checkout. GitHub cannot serve them.

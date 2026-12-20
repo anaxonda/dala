@@ -142,7 +142,7 @@ def report(root, cases, urls, names):
     folder.mkdir(exist_ok=True)
     columns = [ref + "-" + name for name in names[2:] for ref in ("master", "cli")]
     labels = ["URL and options"] + [LABEL[key.split("-")[1]] + " vs " + LABEL[key.split("-")[0]] for key in columns]
-    md = ["# Finished EPUBs", "", INTRO, "",
+    md = ["# Finished EPUBs", "", "The [bookmarklet rerun](bookmarklet-results.md) compares new default books against fresh master popup books. See the [feasibility decision](bookmarklet-feasibility.md). The original five-path matrix below remains grouped by download time.", "", INTRO, "",
           "The [local review desk](../parity-out/index.html) and EPUBs are gitignored. Open the links in the local checkout. GitHub cannot serve them.", "",
           "| " + " | ".join(labels) + " |", "|" + " --- |" * len(labels)]
     body = f'<p>{INTRO}</p><table><tr>' + ''.join(f'<th>{label}</th>' for label in labels) + '</tr>'

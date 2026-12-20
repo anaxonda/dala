@@ -4,6 +4,10 @@
 
 [Review all 33 groups](parity-files.md) · [Open the local books and diffs](../parity-out/index.html) · [Popup feature checklist](parity-features.md) · [Shell API](bundle-api.md)
 
+## Later bookmarklet-only comparison
+
+The [21-page rerun](bookmarklet-results.md) supersedes the default bookmarklet versus popup observations below for these pages. It used a locally served candidate, fresh master popup downloads and live publishers. Twenty books reached Dala, including one via file. Five pairs were comparable, none better and 16 worse including the failed download. [Read the image relay decision](bookmarklet-feasibility.md). A full rerun across the other paths is still outstanding. Do not mix the two sets of results.
+
 ## Finished files for the decision
 
 On December 20 the five paths made **129 actual EPUBs from 165 attempts**. They yielded 126 pairs with both files and 72 comparisons with at least one unavailable download. Among the 126 finished pairs the review rules flag **86 worse, 34 comparable and six better**. The 72 remaining comparisons measure availability only. Each row in the index has six links, one for each combination of an old and new path. A missing download links to its failure report. The 33 groups cover 24 default URLs including the owner's HN link, Medium, Reddit and YouTube, four representative option changes, and five translation runs on one short article. Options were sampled, not crossed with every URL.
