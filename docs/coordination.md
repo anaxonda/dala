@@ -1,3 +1,11 @@
+## 2026-12-20 · Live translation and baseline
+
+OpenRouter openai/gpt-6-luna translated the full Drainage basin article into Spanish. Total metered cost including pilot was $0.0003589. Google gtx rate-limited the Karst translation with HTTP 429 and displayed a traffic challenge. No substitution or challenge bypass. Details in docs/translation-check.md. Baseline Chromium testing found 44.4% four-word coverage on a split-column article and 21.3% on a Discourse thread. Fixes and reruns underway. Live Reddit returned an access page, so include a public recorded API response separately from 20 live articles.
+
+## 2026-12-20 · Real-world validation plan
+
+Use one shared environment and a compact public-page cache. Compare actual browser and server downloads for 20 URLs, inspect hard media in both browser paths, check device setup and handoff, and run two short translation checks with a combined paid ceiling below $0.10. Start with 13 GB free on /home and 5.8 GB in /tmp. Keep the branch isolated.
+
 ## 2026-12-20 · Public deployment verified
 
 https://anaxonda.github.io/dala/ is live from afcd93e. The new Pages environment initially allowed only master. Added browser-engine as an allowed deployment branch and retried the failed deploy job in Actions run 50667493225. All four public files returned HTTP 200 and matched the tested local files byte for byte. The final Python run passed 472 tests, all 22 TypeScript tests passed, and all three ignored packages passed ZIP integrity checks. The branch remains separate from master. No tags, releases or store uploads.

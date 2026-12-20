@@ -16,12 +16,19 @@ const maxBatchItems = 25
 type TranslateBatch = (items: string[]) => Promise<string[]>
 
 async function requestJson(url: URL, init: RequestInit, provider: string) {
-  const response = await fetch(url, {
-    ...init,
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(60_000),
-  })
+  let response: Response
+  try {
+    response = await fetch(url, {
+      ...init,
+      method: "POST",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(60_000),
+    })
+  } catch (error) {
+    throw new Error(`${provider} could not be reached`, { cause: error })
+  }
+  if (response.status === 429) throw new Error(`${provider} is rate limiting requests (HTTP 429). Try again later.`)
   if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}`)
   return response.json()
 }
