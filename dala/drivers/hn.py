@@ -7,7 +7,7 @@ from ebooklib import epub
 from pygments.formatters import HtmlFormatter
 from typing import Any, List, Dict, Optional
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter, HN_API_BASE_URL, HN_ALGOLIA_SEARCH_URL,
     HN_ITEM_URL_BASE
@@ -21,6 +21,10 @@ from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html, fetch_comments_recursive
 
 class HackerNewsDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=True, cookies=True, headless_browser=True,
+    )
+
     TRACKING_QUERY_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid"}
 
     @staticmethod

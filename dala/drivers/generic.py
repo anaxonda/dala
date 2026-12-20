@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from ebooklib import epub
 from typing import Optional
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter, ImageAsset, IMAGE_DIR_IN_EPUB
 )
@@ -18,6 +18,10 @@ from ..core.session import fetch_with_retry
 from ..utils.llm import LLMHelper
 
 class GenericDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=True, cookies=True, headless_browser=True,
+    )
+
     LINKED_TABLE_HINTS = (
         "table",
         "tables",

@@ -5,7 +5,7 @@ from ebooklib import epub
 from pygments.formatters import HtmlFormatter
 from typing import List, Dict, Optional
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter
 )
@@ -15,6 +15,10 @@ from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html
 
 class WordPressDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=False, cookies=True, headless_browser=True,
+    )
+
     @staticmethod
     def _normalized_text(value: str) -> str:
         return re.sub(r"\s+", " ", value or "").strip().casefold()

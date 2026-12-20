@@ -7,7 +7,7 @@ from ebooklib import epub
 from pygments.formatters import HtmlFormatter
 from typing import List, Dict, Optional, Any
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..core.browser import BrowserRecoveryRequired
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter
@@ -19,6 +19,10 @@ from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html
 
 class RedditDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=True, cookies=True, headless_browser=True,
+    )
+
     @staticmethod
     def is_post_host(host: str) -> bool:
         return host in {"reddit.com", "redd.it"} or host.endswith(".reddit.com")

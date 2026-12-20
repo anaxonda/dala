@@ -9,7 +9,7 @@ from pygments.formatters import HtmlFormatter
 from datetime import datetime
 from typing import List, Dict, Optional, Tuple, Any
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter
 )
@@ -20,6 +20,10 @@ from ..utils.llm import LLMHelper
 from ..utils.formatting import _enrich_comment_tree, format_comment_html
 
 class SubstackDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=True, cookies=True, headless_browser=True,
+    )
+
     async def prepare_book_data(self, context: ConversionContext, source: Source, *, article_data=None) -> Optional[BookData]:
         session = context.session
         options = context.options

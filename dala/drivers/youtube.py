@@ -17,7 +17,7 @@ except ImportError as e:
     
 from typing import List, Dict, Optional
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter, ImageAsset, IMAGE_DIR_IN_EPUB
 )
@@ -32,6 +32,10 @@ from ..utils.formatting import _enrich_comment_tree, format_comment_html
 from pygments.formatters import HtmlFormatter
 
 class YouTubeDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=True, cookies=True, headless_browser=False,
+    )
+
     HOSTS = {
         "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
         "youtube-nocookie.com", "www.youtube-nocookie.com", "youtu.be",

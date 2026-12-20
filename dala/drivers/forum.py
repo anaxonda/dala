@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from ebooklib import epub
 from typing import List, Dict, Optional, Any, Tuple
 
-from .base import BaseDriver
+from .base import BaseDriver, DriverRequirements
 from ..models import (
     log, BookData, ConversionContext, Source, Chapter, ImageAsset, IMAGE_DIR_IN_EPUB, sanitize_filename
 )
@@ -20,6 +20,10 @@ from ..core.session import SourceAccessDenied, fetch_with_retry
 from ..utils.llm import LLMHelper
 
 class ForumDriver(BaseDriver):
+    requirements = DriverRequirements(
+        cross_site=False, cookies=True, headless_browser=False,
+    )
+
     async def prepare_book_data(self, context: ConversionContext, source: Source) -> Optional[BookData]:
         session = context.session
         options = context.options
