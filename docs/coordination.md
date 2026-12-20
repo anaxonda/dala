@@ -1,3 +1,7 @@
+## 2026-12-20 · Second round verification
+
+[Pages deployment 50671668801](https://github.com/anaxonda/dala/actions/runs/50671668801) published aa12dfe from browser-engine. The live HTML, app, reader and stylesheet matched the local build byte for byte. Python passed 472 tests. TypeScript passed type checking and 34 tests. Chromium, Firefox and WebKit passed at 1280 and 390 pixels. Unpacked Chromium and Firefox each downloaded an EPUB containing rendered text. The Chrome ZIP, unsigned Firefox XPI and installer archive passed integrity checks. Removed local builds, dependencies, captures and test caches after verification. Free space was 12 GB on /home and 5.6 GB on /tmp.
+
 ## 2026-12-20 · Bookmarklet brief audit
 
 | Requirement | Verification and remaining limits |
