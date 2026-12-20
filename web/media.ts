@@ -25,21 +25,32 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
     } catch { /* Invalid media URL. */ }
   }
 
-  function pickSrcset(value: string | null): string | undefined {
-    if (!value) return
+  function srcsetCandidates(value: string | null) {
     // A URL token can contain commas, e.g. inside a data URI or CDN transform.
+    return Array.from((value ?? "").matchAll(/([^\s,][^\s]*)(?:\s+([\d.]+)[wx])?\s*(?:,|$)/g), match => ({
+      src: imageUrl(match[1].replace(/,+$/, "")),
+      size: Number(match[2] || 1),
+    }))
+  }
+
+  function pickSrcset(value: string | null): string | undefined {
     let best: { src: string; size: number } | undefined
-    for (const match of value.matchAll(/([^\s,][^\s]*)(?:\s+([\d.]+)[wx])?\s*(?:,|$)/g)) {
-      const src = imageUrl(match[1].replace(/,+$/, ""))
-      const size = Number(match[2] || 1)
+    for (const { src, size } of srcsetCandidates(value)) {
       if (src && (!best || size > best.size)) best = { src, size }
     }
     return best?.src
   }
 
-  function sourceSet(source: Element): string | undefined {
-    return pickSrcset(source.getAttribute("data-srcset") || source.getAttribute("data-lazy-srcset") ||
-      source.getAttribute("srcset"))
+  function lazySrcset(source: Element): string | undefined {
+    return pickSrcset(source.getAttribute("data-srcset")) ||
+      pickSrcset(source.getAttribute("data-lazy-srcset")) ||
+      pickSrcset(source.getAttribute("data-original-set"))
+  }
+
+  function lazyImage(img: Element): string | undefined {
+    return ["data-src", "data-original", "data-lazy-src", "data-url", "data-actualsrc",
+      "data-original-src", "data-image-src", "data-hi-res-src", "data-lazyload-src"]
+      .map(name => imageUrl(img.getAttribute(name))).find(src => src && !placeholder(src, true))
   }
 
   function placeholder(src: string | undefined, hasAlternate: boolean): boolean {
@@ -61,16 +72,31 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
   for (const noscript of root.querySelectorAll("noscript")) {
     const container = doc.createElement("template")
     container.innerHTML = noscript.innerHTML
+    if (!container.content.firstElementChild && /<\s*(?:img|picture)\b/i.test(container.content.textContent ?? "")) {
+      container.innerHTML = container.content.textContent ?? ""
+    }
     const fallback = container.content.querySelector("img")
     if (!fallback || container.content.querySelectorAll("img").length !== 1 ||
         container.content.textContent?.trim()) continue
     const previous = noscript.previousElementSibling
     const previousImage = previous?.matches("img") ? previous : previous?.querySelector("img")
-    if (previousImage && !placeholder(imageUrl(previousImage.getAttribute("src")), true)) continue
     const media = fallback.closest("picture") ?? fallback
-    if (previousImage && previous?.matches("img,picture")) previous.replaceWith(media)
-    else if (previousImage) previousImage.replaceWith(media)
-    else noscript.replaceWith(media)
+    if (!previousImage) {
+      noscript.replaceWith(media)
+      continue
+    }
+    const previousMedia = previousImage.closest("picture") ?? previousImage
+    const previousUrl = imageUrl(previousImage.getAttribute("src"))
+    if (!placeholder(previousUrl, true) || lazyImage(previousImage) || lazySrcset(previousImage) ||
+        pickSrcset(previousImage.getAttribute("srcset")) || previousMedia.querySelector("source[srcset], source[data-srcset]")) {
+      const backup = lazySrcset(fallback) || pickSrcset(fallback.getAttribute("srcset")) ||
+        lazyImage(fallback) || imageUrl(fallback.getAttribute("src"))
+      if (backup && !placeholder(backup, true) && !previousImage.hasAttribute("data-dala-image-fallback")) {
+        previousImage.setAttribute("data-dala-image-fallback", backup)
+      }
+      continue
+    }
+    previousMedia.replaceWith(media)
   }
 
   for (const svg of root.querySelectorAll("svg")) {
@@ -97,31 +123,34 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
   for (const img of root.querySelectorAll("img")) {
     const live = liveNodes.get(img) as HTMLImageElement | undefined
     const picture = img.closest("picture")
-    const pictureSrc = Array.from(picture?.querySelectorAll("source") ?? [])
+    const pictureSource = Array.from(picture?.querySelectorAll("source") ?? [])
       .filter(source => {
         const media = source.getAttribute("media")
         const type = source.getAttribute("type")
         if (type && !/^image\/(?:jpeg|png|gif|webp|avif|svg\+xml)$/i.test(type)) return false
-        return !media || (live ? window.matchMedia(media).matches : !/max-width/i.test(media))
+        return !media || (live && typeof window.matchMedia === "function"
+          ? window.matchMedia(media).matches : !/max-width/i.test(media))
       })
-      .map(sourceSet).find(Boolean)
-    const responsive = pictureSrc || sourceSet(img)
-    const lazy = ["data-src", "data-original", "data-lazy-src", "data-url", "data-actualsrc",
-      "data-original-src", "data-image-src", "data-hi-res-src"]
-      .map(name => imageUrl(img.getAttribute(name))).find(Boolean)
+      .find(source => lazySrcset(source) || lazyImage(source) || pickSrcset(source.getAttribute("srcset")))
+    const ordinarySrcset = (pictureSource ?? img).getAttribute("srcset")
+    const responsive = pickSrcset(ordinarySrcset)
+    const lazy = (pictureSource ? lazySrcset(pictureSource) || lazyImage(pictureSource) : lazySrcset(img)) || lazyImage(img)
     const rendered = imageUrl(live?.currentSrc)
     const original = imageUrl(img.getAttribute("src"))
-    const alternate = responsive || lazy
+    const alternate = lazy || responsive
     if (!alternate && img.getAttribute("alt") === "" && /^data:image\//i.test(img.getAttribute("src") ?? "") &&
         /(?:^|[-\s])placeholder(?:\s|$)/i.test(img.className)) {
       img.remove()
       continue
     }
-    const src = !placeholder(rendered, Boolean(alternate)) ? rendered :
-      responsive || (placeholder(original, Boolean(lazy)) ? lazy || original : original) || rendered
+    // Until the lazy loader runs, currentSrc can still be the img's thumbnail.
+    const renderedThumbnail = lazy && rendered && (rendered === original ||
+      srcsetCandidates(ordinarySrcset).some(candidate => candidate.src === rendered))
+    const src = !placeholder(rendered, Boolean(alternate)) && !renderedThumbnail
+      ? rendered : alternate || original || rendered
     if (src) img.setAttribute("src", src)
     else img.removeAttribute("src")
-    const fallback = [imageUrl(img.getAttribute("data-dala-image-fallback")), original, lazy, responsive]
+    const fallback = [imageUrl(img.getAttribute("data-dala-image-fallback")), rendered, lazy, responsive, original]
       .find(candidate => candidate && candidate !== src && !placeholder(candidate, true))
     if (fallback) img.setAttribute("data-dala-image-fallback", fallback)
     else img.removeAttribute("data-dala-image-fallback")
@@ -134,25 +163,35 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
 
   // Parsed snapshots cannot have computed styles. On a live page, avoid
   // walking every paragraph's ancestors until we know it has a background.
+  const lazyBackgroundAttributes = ["data-background-image", "data-background", "data-bg", "data-bg-src",
+    "data-lazy-background"]
+  const explicitBackgrounds = ["[style]", ...lazyBackgroundAttributes.map(name => `[${name}]`)].join(", ")
   const backgrounds = liveRoot
-    ? "[style], article, article *, main, main *, [role='main'], [role='main'] *, figure, figure *, [role='img']"
-    : "[style]"
-  for (const node of root.querySelectorAll(backgrounds)) {
-    if (node.matches("img, script, style")) continue
-    const live = liveNodes.get(node)
-    if (!live && !node.hasAttribute("style")) continue
-    const inline = (node as HTMLElement).style?.backgroundImage
-    const computed = live && window.getComputedStyle(live).backgroundImage
-    const declaration = node.getAttribute("style")?.match(/(?:^|;)\s*background(?:-image)?\s*:\s*((?:url\([^)]+\)|[^;])+)/i)?.[1]
-    const background = inline || (computed && computed !== "none" && computed) || declaration
-    if (!background || !background.includes("url(")) continue
+    ? explicitBackgrounds + ", article, article *, main, main *, [role='main'], [role='main'] *, figure, figure *, [role='img']"
+    : explicitBackgrounds
+  const cssUrls = (value: string | undefined) => Array.from(
+    value?.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)/gi) ?? [],
+    match => imageUrl(match[1] || match[2] || match[3]),
+  ).filter(src => src && !placeholder(src, true))
+  // Visit nested backgrounds first so a parent's copy of the same image is skipped.
+  for (const node of Array.from(root.querySelectorAll(backgrounds)).reverse()) {
+    if (node.matches("img, script, style, picture, source, input")) continue
     if (node.closest("nav, footer, form, button, svg, [role='toolbar'], .crayon-tools, .crayon-button-icon")) continue
     const header = node.closest("header")
     if (header && !header.closest("main, article, [role='main']")) continue
+    const live = liveNodes.get(node)
+    const lazy = lazyBackgroundAttributes.map(name => node.getAttribute(name)?.trim()).find(Boolean)
+    const inline = (node as HTMLElement).style?.backgroundImage
+    const computed = live && window.getComputedStyle(live).backgroundImage
+    const declaration = node.getAttribute("style")?.match(/(?:^|;)\s*background(?:-image)?\s*:\s*((?:url\([^)]+\)|[^;])+)/i)?.[1]
+    const background = (computed && computed !== "none" && computed) || inline || declaration
+    const lazyUrls = lazy && /^[a-z-]+\(/i.test(lazy) ? cssUrls(lazy) :
+      [lazy && /[/.]/.test(lazy) ? imageUrl(lazy) : undefined].filter(src => src && !placeholder(src, true))
+    const urls = lazyUrls.length ? lazyUrls : cssUrls(background || undefined)
+    if (!urls.length) continue
     const images = new Set(Array.from(node.querySelectorAll("img[src]"), image => image.getAttribute("src")))
     const added = doc.createDocumentFragment()
-    for (const match of background.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)/gi)) {
-      const src = imageUrl(match[1] || match[2] || match[3])
+    for (const src of urls) {
       if (!src || images.has(src)) continue
       images.add(src)
       const img = doc.createElement("img")

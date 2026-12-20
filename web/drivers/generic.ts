@@ -1,3 +1,5 @@
+import { takeContributors, restoreContributors } from "./contributor.ts"
+import { wikipediaBody } from "./wikipedia.ts"
 import { Readability } from "@mozilla/readability"
 import { prepareMedia } from "../media.ts"
 import { sanitizeHtml } from "../worker-sanitize.ts"
@@ -26,13 +28,15 @@ export function resolveMediaAndLinks(root: ParentNode, url: string): void {
 
 export function sanitizeArticle(
   html: string, url: string, cover?: { image: Element; identity: string }, standfirst?: Element | null,
+  contributors: ReturnType<typeof takeContributors> = [],
 ): string {
   const doc = parseHtml(html)
   resolveMediaAndLinks(doc, url)
   if (standfirst && !plainText(doc.body).includes(plainText(standfirst))) doc.body.prepend(standfirst)
-  if (cover && !Array.from(doc.images).some(img => imageIdentity(img.getAttribute("src"), url) === cover.identity)) {
+  if (cover && !Array.from(doc.querySelectorAll("img")).some(img => imageIdentity(img.getAttribute("src"), url) === cover.identity)) {
     doc.body.prepend(cover.image)
   }
+  restoreContributors(doc, url, contributors)
   return sanitizeHtml(doc.body.innerHTML, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [
@@ -113,6 +117,19 @@ function editorialCover(doc: Document, url: string) {
   const rendered = editorialLead ? lead : candidates.find(img =>
     socialIdentity && imageIdentity(img.getAttribute("src"), url) === socialIdentity
   )
+  // Python seeds a missing lead from publisher metadata. Require two matching
+  // declarations and keep an actual lead photo ahead of any sharing artwork.
+  if (!rendered && !lead?.closest("figure")?.querySelector("figcaption") && socialIdentity &&
+      imageIdentity(meta(doc, "twitter:image") || meta(doc, "twitter:image:src"), url) === socialIdentity &&
+      !/(?:logo|avatar|favicon|default[-_]?image)/i.test(socialIdentity)) {
+    const src = webUrl(meta(doc, "og:image"), url)
+    if (src) {
+      const image = doc.createElement("img")
+      image.setAttribute("src", src.href)
+      image.setAttribute("alt", meta(doc, "og:image:alt") || "")
+      return { image, identity: socialIdentity }
+    }
+  }
   const identity = imageIdentity(rendered?.getAttribute("src"), url)
   if (!rendered || !identity) return
   const existingFigure = rendered.closest("figure")
@@ -122,6 +139,8 @@ function editorialCover(doc: Document, url: string) {
 }
 
 export function extractGeneric(document: Document, url: string): Extracted {
+  const wiki = wikipediaBody(document, url)
+  if (wiki) return { title: articleTitle(document) || url, html: sanitizeArticle(wiki, url) }
   const doc = document.cloneNode(true) as Document
   // A rendered Wikimedia fundraising dialog can be longer than the entire
   // article. Exclude it before both readability scoring and media discovery.
@@ -132,6 +151,7 @@ export function extractGeneric(document: Document, url: string): Extracted {
   const bylineLinks = Array.from(doc.querySelectorAll("article a[rel~='author']")).map(plainText).filter(Boolean)
   const author = [...new Set(bylineLinks)].join(", ") || meta(doc, "author") || meta(doc, "article:author")
   resolveMediaAndLinks(doc, url)
+  const contributors = takeContributors(doc, url)
   cleanPage(doc)
   // Readability uses document.baseURI to resolve links. Ignore captured base tags.
   for (const element of doc.querySelectorAll("base")) element.remove()
@@ -155,7 +175,7 @@ export function extractGeneric(document: Document, url: string): Extracted {
     if (kicker) lead.unshift(`<p>${kicker.innerHTML}</p>`)
     return {
       title: sourceTitle || url, author,
-      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover, standfirst),
+      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover, standfirst, contributors),
     }
   }
   // Some headers place the date and byline on either side of the title.
@@ -179,6 +199,6 @@ export function extractGeneric(document: Document, url: string): Extracted {
   return {
     title: result?.title || sourceTitle || url,
     author: bylineLinks.length ? author : result?.byline || author,
-    html: sanitizeArticle(credit + body, url, cover, standfirst),
+    html: sanitizeArticle(credit + body, url, cover, standfirst, contributors),
   }
 }

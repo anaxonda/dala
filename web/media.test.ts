@@ -94,6 +94,47 @@ test("normalizes the live picture selection and stylesheet background in a singl
   ])
 })
 
+test("uses explicit lazy sources while currentSrc still points to a thumbnail", () => {
+  window.document.body.innerHTML = `<article>
+    <img src="/thumb.jpg" data-src="/photo.jpg" alt="River">
+    <picture><source srcset="/chart-thumb.jpg 1x, /chart-thumb-2x.jpg 2x"
+      data-srcset="/chart.jpg 600w, /chart-large.jpg 1200w">
+      <img src="/fallback-chart.jpg" alt="Water levels"></picture>
+    <img src="/thumb.jpg" data-src="/fallback.jpg" alt="Bank">
+  </article>`
+  for (const [index, src] of ["/thumb.jpg", "/chart-thumb.jpg", "/already-loaded.jpg"].entries()) {
+    Object.defineProperty(window.document.images[index], "currentSrc", { value: new URL(src, url).href })
+  }
+  const root = window.document.documentElement
+  const clone = root.cloneNode(true) as HTMLElement
+  prepareMedia(clone, url, root)
+  assert.deepEqual(Array.from(clone.querySelectorAll("img"), img => [
+    img.getAttribute("src"), img.getAttribute("data-dala-image-fallback"),
+  ]), [
+    ["https://example.org/photo.jpg", "https://example.org/thumb.jpg"],
+    ["https://example.org/chart-large.jpg", "https://example.org/chart-thumb.jpg"],
+    ["https://example.org/already-loaded.jpg", "https://example.org/fallback.jpg"],
+  ])
+})
+
+test("recovers escaped noscript pictures and lazy backgrounds without duplicate images", () => {
+  const doc = parse(`<article>
+    <figure><a href="/river.jpg"><picture><img src="/blank.gif"></picture></a>
+      <noscript>&lt;picture&gt;&lt;source srcset="/river-wide.jpg 1200w"&gt;
+        &lt;img src="/river.jpg" alt="River"&gt;&lt;/picture&gt;</noscript>
+      <figcaption>Upstream at dusk.</figcaption></figure>
+    <figure data-bg="/bank.jpg"><div style="background-image: url('/bank.jpg')"
+      aria-label="Riverbank"></div></figure>
+    <div data-background-image="url('/gauge.jpg')" style="background-image: url('/placeholder.svg')"></div>
+  </article>`)
+  prepareMedia(doc, url)
+  assert.deepEqual(Array.from(doc.querySelectorAll("article img"), img => img.getAttribute("src")), [
+    "https://example.org/river-wide.jpg", "https://example.org/bank.jpg", "https://example.org/gauge.jpg",
+  ])
+  assert.equal(doc.querySelector("figure a img")?.getAttribute("alt"), "River")
+  assert.equal(doc.querySelector("figcaption")?.textContent, "Upstream at dusk.")
+})
+
 test("packages sanitized SVG and reports individual chapter omissions in the EPUB", async () => {
   const remote = "https://example.org/diagram.svg"
   const page = { url, images: { [remote]: "data:image/svg+xml;base64," + btoa(
@@ -215,4 +256,13 @@ test("balanced compresses large PNG photos but keeps small PNG diagrams and full
   } finally {
     globalThis.createImageBitmap = previous
   }
+})
+
+test("uses a publisher-confirmed cover once when the article lacks a lead image", async () => {
+  const head = '<title>Spring</title><meta property="og:image" content="/rivers.jpg"><meta name="twitter:image" content="/rivers.jpg">'
+  const html = head + '<article><p>' + paragraph.repeat(3) + '</p></article>'
+  const cover = await extract({url,html})
+  assert.deepEqual(Array.from(parse(cover.html).images, img=>img.getAttribute("src")), ["https://example.org/rivers.jpg"])
+  const logo = await extract({url,html:html.replaceAll("rivers.jpg","logo.jpg")})
+  assert.equal(parse(logo.html).images.length,0)
 })

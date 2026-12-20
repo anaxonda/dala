@@ -1,6 +1,6 @@
 import type { Capture, Fetcher } from "../types.ts"
 import {
-  articleTitle, commentsHtml, escapeHtml, hostMatches, meta, parseJson, readJson,
+  articleTitle, commentsHtml, escapeHtml, hostMatches, meta, parseJson, plainText, readJson,
 } from "./shared.ts"
 import type { Comment, Extracted } from "./shared.ts"
 
@@ -90,7 +90,19 @@ export async function extractSubstack(
   const subtitle = rendered && doc?.querySelector(".post-title + .subtitle")?.textContent?.trim()
   const heading = subtitle && /[\p{L}\p{N}]/u.test(subtitle) ? `<p><em>${escapeHtml(subtitle)}</em></p>` : ""
   const text = post?.body_html || body?.innerHTML || ""
-  const html = (text && heading + text) + commentsHtml(normalize(comments), "Substack Comments")
+  const byline = body?.closest("article")?.querySelector(".post-header .byline-wrapper")
+  let portraitCredit = ""
+  // The byline sits outside the post body. Carry over its portraits without
+  // copying engagement widgets or comment avatars from elsewhere on the page.
+  if (byline && (post?.body_html || !body?.contains(byline))) {
+    const portraits = Array.from(byline.querySelectorAll("img"), img => img.closest("picture") ?? img)
+    if (portraits.length) {
+      const names = [...new Set(Array.from(byline.querySelectorAll("a[href]"), plainText).filter(Boolean))]
+      const credit = [names.join(", "), plainText(byline.querySelector("time"))].filter(Boolean).join(" · ")
+      portraitCredit = `<p class="post-byline">${portraits.map(portrait => portrait.outerHTML).join(" ")} ${escapeHtml(credit)}</p>`
+    }
+  }
+  const html = (text && heading + portraitCredit + text) + commentsHtml(normalize(comments), "Substack Comments")
   return html ? {
     title, author: post?.publishedBylines?.[0]?.name || meta(doc, "author") || "Substack",
     tocTitle: comments.length ? "Article" : title, discussionLayout: "nested", html,
