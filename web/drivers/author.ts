@@ -24,6 +24,26 @@ function schemaTypes(node: SchemaNode): string[] {
     typeof type === "string" ? [type.split(/[\/#]/).at(-1)!] : [])
 }
 
+export function publicationDetails(document: Document | undefined) {
+  const result: { publicationDate?: string; siteName?: string } = {}
+  if (!document) return result
+  let published = meta(document, "article:published_time") ?? meta(document, "datePublished") ?? meta(document, "date")
+  result.siteName = meta(document, "og:site_name")
+  if (!published || !result.siteName) {
+    for (const script of document.querySelectorAll("script[type='application/ld+json' i]")) {
+      for (const node of schemaNodes(parseJson(script.textContent ?? undefined))) {
+        if (!schemaTypes(node).some(type => /(?:Article|BlogPosting|Report)$/.test(type))) continue
+        if (typeof node.datePublished === "string") published ??= node.datePublished
+        const publisher = node.publisher as SchemaNode | undefined
+        if (typeof publisher?.name === "string") result.siteName ??= publisher.name
+      }
+    }
+  }
+  published ??= document.querySelector("time[itemprop=datePublished], article header time[datetime]")?.getAttribute("datetime") ?? undefined
+  result.publicationDate = published?.match(/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/i)?.[1]
+  return result
+}
+
 function schemaAuthor(document: Document): { article?: string; page?: string } {
   const nodes = Array.from(document.querySelectorAll("script[type='application/ld+json' i]"))
     .flatMap(script => schemaNodes(parseJson(script.textContent ?? undefined)))

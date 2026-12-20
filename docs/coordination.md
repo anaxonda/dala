@@ -1,3 +1,9 @@
+## 2026-12-20 · Finished-file milestone
+
+Use terminal commands and headless tests only. Master defaults to opening a status page on startup. The first isolated servers triggered that behavior before the owner’s instruction. Subsequent starts use `--no-open`. No visible windows are needed. All test Chromium profiles are headless.
+
+Master’s popup saves its actual EPUB via the server, separately from the CLI. Side-by-side review found missing chapter metadata and NCX navigation. Both are now in the deployed build de2f2e9. Pasting a readable public link also works on Dan Luu’s page, where the publisher’s cross-origin isolation prevents bookmark transfer. The five-path comparison is running. Browser checks passed at two widths in Chromium and Firefox, including the no-opener notice. A further pass addresses oversized PNG files and missing publication dates.
+
 ## 2026-12-20 · Finished-file comparison underway
 
 Keep the merge on hold. The new evidence will be the actual master popup/server and CLI downloads against the browser-only popup, bookmarklet and pasted-link downloads. Run each case in one time window, record failures as well as successes, and keep books and HTML diffs in ignored `parity-out/`. The recorded cases remain regression checks. The team split covers master downloads, browser downloads, chapter and package diffs, and image matching. I own the live matrix, verification, fixes and decision report. Use balanced images, separate representative option cases and one short paid translation. No Google translation calls.

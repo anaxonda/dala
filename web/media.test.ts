@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom"
 import JSZip from "jszip"
 import { extract } from "./extract.ts"
 import { makeBook } from "./epub.ts"
-import { prepareMedia } from "./media.ts"
+import { optimizeImage, prepareMedia } from "./media.ts"
 import { renderPrintHtml } from "./output.ts"
 
 const url = "https://example.org/article"
@@ -195,4 +195,24 @@ test("base64 photos preserve arbitrary binary bytes during EPUB assembly", async
   const book = await makeBook("Photo", [{article,page}])
   const zip = await JSZip.loadAsync(book.bytes)
   assert.deepEqual(await zip.file("img0.jpeg")!.async("uint8array"), new Uint8Array(Buffer.from(binary,"latin1")))
+})
+
+test("balanced compresses large PNG photos but keeps small PNG diagrams and full-size originals", async t => {
+  const context = {drawImage() {}}
+  t.mock.method(window.HTMLCanvasElement.prototype, "getContext", () => context)
+  t.mock.method(window.HTMLCanvasElement.prototype, "toBlob", (done: BlobCallback, type: string) => {
+    done(new Blob(["encoded"], {type}))
+  })
+  const bitmap = {width: 900, height: 800, close() {}}
+  const previous = globalThis.createImageBitmap
+  globalThis.createImageBitmap = async () => bitmap
+  try {
+    const photo = {type: "image/png", extension: "png", bytes: new Uint8Array(400000)}
+    const diagram = {...photo, bytes: new Uint8Array(500)}
+    assert.equal((await optimizeImage(photo, {imagePreset:"balanced"})).type, "image/webp")
+    assert.equal(await optimizeImage(diagram, {imagePreset:"balanced"}), diagram)
+    assert.equal(await optimizeImage(photo, {imagePreset:"full"}), photo)
+  } finally {
+    globalThis.createImageBitmap = previous
+  }
 })

@@ -374,3 +374,13 @@ test("keeps a dated header credit without copying the header menu", async () => 
   assert.equal(text.match(/Alex/g)?.length,1)
   assert.doesNotMatch(article.html,/Copy link/)
 })
+
+test("uses the article publisher and original publication date from structured data", async () => {
+  const html = `<title>Lab notes</title><script type="application/ld+json">{"@graph":[
+    {"@type":"Person","name":"Editor","datePublished":"1999-03-01"},
+    {"@type":"BlogPosting","datePublished":"2023-01-10T11:10:00Z","publisher":{"name":"Science weekly"}}
+  ]}</script><article><p>A report from a day in the lab.</p></article>`
+  const article = await extract({url:"https://example.org/post", html})
+  assert.equal(article.publicationDate, "2023-01-10")
+  assert.equal(article.siteName, "Science weekly")
+})

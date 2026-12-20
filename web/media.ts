@@ -318,7 +318,10 @@ export async function optimizeImage(asset: ImageAsset, options: ImageOptions): P
   if (!grayscale && /^(?:image\/gif|image\/svg\+xml)$/.test(asset.type)) return asset
   const compact = imagePreset === "compact"
   const limit = compact ? 720 : imagePreset === "balanced" ? 1000 : 4096
-  const type = compact ? "image/webp" : /^(?:image\/jpeg|image\/webp)$/.test(asset.type) ? asset.type : "image/png"
+  // Resizing a photo PNG to 1000 px can still leave several MB in the book.
+  // WebP retains transparency. Leave small diagrams and the full preset alone.
+  const largePng = imagePreset === "balanced" && asset.type === "image/png" && asset.bytes.length > 192 * 1024
+  const type = compact || largePng ? "image/webp" : /^(?:image\/jpeg|image\/webp)$/.test(asset.type) ? asset.type : "image/png"
   return rasterize(asset, limit, type, compact ? 0.5 : 0.65, grayscale)
 }
 
