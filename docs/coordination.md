@@ -1,3 +1,7 @@
+## 2026-12-20 · Phase 4 browser tests
+
+Separate article and app origins passed bookmarklet handoff, two-page bundling with an embedded image, queue order after reload, reader opening and ZIP export and import at 390 and 1280 pixels in Chromium, Firefox and WebKit. WebKit used the existing offline container. Both rebuilt extensions passed again. GitHub Pages was previously disabled. Enabled workflow deployment and will verify the public files. Translation uses mocked tests.
+
 ## 2026-12-20 · Phase 3 results
 
 Both temporary extensions produced EPUBs with rendered-only text in Chromium and Firefox. The Firefox shortcut verified automatic fallback with the server unreachable. An earlier run contacted the existing server and created one test EPUB in Downloads. Its fixture contents were verified before removal. Server-specific background code stays separate. Packaging now builds the shared app, toolbar and capture bridge plus both browser bundles. Local XPI is unsigned. No mobile hardware or store upload.
