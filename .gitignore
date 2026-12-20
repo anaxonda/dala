@@ -33,3 +33,6 @@ config/systemd/
 
 node_modules/
 web/build/
+
+# Local finished EPUB comparisons
+/parity-out/

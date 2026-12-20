@@ -1,3 +1,7 @@
+## 2026-12-20 · Finished-file comparison underway
+
+Keep the merge on hold. The new evidence will be the actual master popup/server and CLI downloads against the browser-only popup, bookmarklet and pasted-link downloads. Run each case in one time window, record failures as well as successes, and keep books and HTML diffs in ignored `parity-out/`. The recorded cases remain regression checks. The team split covers master downloads, browser downloads, chapter and package diffs, and image matching. I own the live matrix, verification, fixes and decision report. Use balanced images, separate representative option cases and one short paid translation. No Google translation calls.
+
 ## 2026-12-20 · Round 3 verification and decision
 
 **Hold the merge.** The [decision report](parity-report.md) lists the remaining text, illustration and metadata gaps. The [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50678933031) served all five files byte-for-byte as built. Master is unchanged.
