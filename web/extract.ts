@@ -29,7 +29,10 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
     if (article.html) return article
   }
   const article = await extractSource(capture, fetcher, linked, options)
-  if (!article.html) throw new Error(`No readable content found for ${source.href}`)
+  if (!article.html) throw new Error("No readable content found on this page.")
+  if (/^(?:attention required!.*cloudflare|sorry, you have been blocked|just a moment|access denied|verify (?:you are|that you are) human)/i.test(article.title)) {
+    throw new Error("The site blocked access. Open the article and add it after it loads.")
+  }
   return article
 }
 
@@ -61,6 +64,13 @@ async function extractSource(
     }
   }
 
+  if (youtube && !article?.html && (source.pathname === "/watch" || source.hostname === "youtu.be" ||
+      /^\/(?:embed|v|live|shorts)\//.test(source.pathname))) {
+    throw new Error("No transcript was available. Open the video’s transcript and add the page again.")
+  }
+  if (reddit && !article?.html && source.pathname.includes("/comments/")) {
+    throw new Error("Reddit didn’t share this thread. Open it and add the page after the comments load.")
+  }
   if (!article?.html && document) {
     if (forum || isForum(document)) article = await extractForum(capture, document, fetcher, forum)
     else if (hostMatches(source.hostname, "wordpress.com") || isWordPress(document)) {

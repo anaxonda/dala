@@ -1,5 +1,5 @@
-import { hostMatches, meta, parseJson, webUrl } from './drivers/shared.ts'
-import { isYouTube } from './drivers/youtube.ts'
+import { hostMatches, meta, parseJson } from './drivers/shared.ts'
+import { captionsFromApi, captionsFromPage, captionTrackUrls, isYouTube } from './drivers/youtube.ts'
 
 type Responses = Record<string,string>
 type Load = (url:string)=>Promise<Response>
@@ -76,23 +76,29 @@ export async function collectSubstack(source:URL,responses:Responses,load:Load) 
 
 export async function collectYouTube(source:URL,responses:Responses,load:Load) {
   if(!isYouTube(source.hostname)) return
-  if(document.querySelector('ytd-transcript-segment-renderer, transcript-segment-view-model')) return
-  type Track = {baseUrl?:string;kind?:string}
-  type Player = {captions?:{playerCaptionsTracklistRenderer?:{captionTracks?:Track[]}}}
-  for(const script of document.scripts){
-    const match=script.textContent?.match(/\bytInitialPlayerResponse\s*=\s*(\{[\s\S]*\})\s*;?\s*$/)
-    if(!match) continue
-    const tracks=parseJson<Player>(match[1])?.captions?.playerCaptionsTracklistRenderer?.captionTracks
-    if(!Array.isArray(tracks)) continue
-    const selected=tracks.find(track=>track?.kind!=='asr') ?? tracks[0]
-    const captions=webUrl(selected?.baseUrl,source.href)
-    if(!captions || captions.origin!==source.origin || captions.pathname!=='/api/timedtext') continue
-    captions.searchParams.set('fmt','json3')
-    try{
-      const text=await (await load(captions.href)).text()
-      if(text) responses[captions.href]=text
-    }catch{/* The rendered transcript or an extension may still be available. */}
+  if(captionsFromPage(document).length) return
+  const player=document.querySelector<HTMLVideoElement>('#movie_player video')
+  const track=Array.from(player?.textTracks ?? []).find(track=>
+    track.mode==='showing' && ['captions','subtitles'].includes(track.kind) && track.cues?.length)
+  const cues=Array.from(track?.cues ?? []).flatMap(cue=>
+    'text' in cue && typeof cue.text==='string' && cue.text.trim()
+      ? [{start:cue.startTime,text:cue.text}] : [])
+  if(cues.length){
+    const url=new URL('/transcript',source.origin)
+    const id=source.searchParams.get('v')
+    if(id) url.searchParams.set('v',id)
+    responses[url.href]=JSON.stringify(cues)
     return
+  }
+  const tracks=captionTrackUrls(source,document).filter(track=>track.origin===source.origin)
+  for(const url of tracks.slice(0,3)){
+    try{
+      const text=await (await load(url.href)).text()
+      if(captionsFromApi(text).length){
+        responses[url.href]=text
+        return
+      }
+    }catch{/* Another public caption track may be available. */}
   }
 }
 

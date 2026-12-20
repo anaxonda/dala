@@ -384,3 +384,41 @@ test("uses the article publisher and original publication date from structured d
   assert.equal(article.publicationDate, "2023-01-10")
   assert.equal(article.siteName, "Science weekly")
 })
+
+test("falls back to another public YouTube track when the preferred captions are empty", async () => {
+  const url = "https://www.youtube.com/watch?v=FieldLog001"
+  const timedText = "https://www.youtube.com/api/timedtext?v=FieldLog001"
+  const english = timedText + "&lang=en"
+  const automatic = english + "&kind=asr"
+  const player = {
+    videoDetails: { title: "Field notes", author: "Weather Club" },
+    captions: {
+      playerCaptionsTracklistRenderer: {
+        captionTracks: [
+          { baseUrl: timedText + "&lang=it", languageCode: "it" },
+          { baseUrl: english, languageCode: "en" },
+          { baseUrl: automatic, languageCode: "en", kind: "asr" },
+        ],
+      },
+    },
+  }
+  const calls: string[] = []
+  const article = await extract({
+    url, html: `<html lang="en-US"><script>var ytInitialPlayerResponse = ${JSON.stringify(player)};</script></html>`,
+  }, async request => {
+    calls.push(request)
+    return new Response(request === automatic ? '<transcript><text start="14">Readable captions.</text></transcript>' : '')
+  })
+  assert.deepEqual(calls, [english, automatic])
+  assert.match(article.html, /Readable captions/)
+  assert.match(article.html, /t=14s/)
+})
+
+test("does not turn video controls or a block page into an article", async () => {
+  await assert.rejects(extract({url:"https://www.youtube.com/watch?v=FieldLog001",
+    html:"<title>Lecture</title><p>0:00 / 15:04 • Watch full video</p>"}), /No transcript/)
+  await assert.rejects(extract({url:"https://example.org/news",
+    html:"<title>Attention Required! | Cloudflare</title><article><p>Why have I been blocked?</p></article>"}), /blocked access/)
+  await assert.rejects(extract({url:"https://www.reddit.com/r/news/comments/123/post/",
+    html:"<title>Reddit</title><div id='root'></div>"}), /Reddit/)
+})

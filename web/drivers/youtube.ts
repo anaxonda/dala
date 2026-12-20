@@ -14,9 +14,10 @@ interface Json3 {
 }
 interface Player {
   videoDetails?: { author?: string; title?: string }
+  microformat?: { playerMicroformatRenderer?: { defaultAudioLanguage?: string } }
   captions?: {
     playerCaptionsTracklistRenderer?: {
-      captionTracks?: { baseUrl?: string; kind?: string }[]
+      captionTracks?: { baseUrl?: string; kind?: string; languageCode?: string }[]
     }
   }
 }
@@ -25,15 +26,16 @@ export function isYouTube(host: string): boolean {
   return host === "youtu.be" || hostMatches(host, "youtube.com") || hostMatches(host, "youtube-nocookie.com")
 }
 
-function captionsFromApi(body?: string): Caption[] {
+export function captionsFromApi(body?: string): Caption[] {
   const payload = parseJson<Caption[] | Json3>(body)
   if (Array.isArray(payload)) {
-    return payload.filter(row => Number.isFinite(row?.start) && row.start >= 0 && typeof row.text === "string")
+    return payload.filter(row => Number.isFinite(row?.start) && row.start >= 0 &&
+      typeof row.text === "string" && row.text.trim())
   }
   if (Array.isArray(payload?.events)) {
     return payload.events.flatMap(event => Number.isFinite(event?.tStartMs) && Array.isArray(event.segs)
       ? [{ start: event.tStartMs! / 1000, text: event.segs.map(seg => seg?.utf8 ?? "").join("") }]
-      : [])
+      : []).filter(row => row.start >= 0 && row.text.trim())
   }
   if (!body) return []
   const document = new DOMParser().parseFromString(body, "text/xml")
@@ -45,17 +47,42 @@ function captionsFromApi(body?: string): Caption[] {
   })
 }
 
-function captionsFromPage(document?: Document): Caption[] {
+export function captionsFromPage(document?: Document): Caption[] {
   const captions: Caption[] = []
   for (const node of document?.querySelectorAll("ytd-transcript-segment-renderer, transcript-segment-view-model") ?? []) {
     const time = plainText(node.querySelector(".segment-timestamp, .ytwTranscriptSegmentViewModelTimestamp"))
-    const text = plainText(node.querySelector('.segment-text, span[role="text"]'))
+    const text = plainText(node.querySelector('.segment-text, .ytwTranscriptSegmentViewModelText, span[role="text"]'))
     if (!text || !/^(?:\d+:)?\d{1,3}:\d{2}$/.test(time)) continue
     const start = time.split(":").reduce((total, unit) => total * 60 + Number(unit), 0)
     if (captions.length && start < captions[captions.length - 1].start) return []
     captions.push({ start, text })
   }
   return captions
+}
+
+function readPlayer(document?: Document): Player | undefined {
+  for (const script of document?.querySelectorAll("script") ?? []) {
+    const match = script.textContent?.match(/\bytInitialPlayerResponse\s*=\s*(\{[\s\S]*\})\s*;?\s*$/)
+    const player = parseJson<Player>(match?.[1])
+    if (player) return player
+  }
+}
+
+export function captionTrackUrls(source: URL, document?: Document): URL[] {
+  const player = readPlayer(document)
+  const tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks
+  if (!Array.isArray(tracks)) return []
+  const language = player?.microformat?.playerMicroformatRenderer?.defaultAudioLanguage ||
+    document?.documentElement.lang
+  const primary = language?.toLowerCase().split("-")[0]
+  const score = (track: (typeof tracks)[number]) =>
+    Number(Boolean(primary) && track.languageCode?.toLowerCase().split("-")[0] === primary) * 2 +
+    Number(track.kind !== "asr")
+  return [...tracks].filter(track => track?.baseUrl).sort((a, b) => score(b) - score(a)).flatMap(track => {
+    const url = webUrl(track.baseUrl, source.href)
+    if (!url || !isYouTube(url.hostname) || url.pathname !== "/api/timedtext") return []
+    return [url]
+  })
 }
 
 function transcriptHtml(captions: Caption[], id: string): string {
@@ -94,26 +121,18 @@ export async function extractYouTube(
   const id = source.hostname === "youtu.be" ? source.pathname.split("/")[1]
     : source.searchParams.get("v") || source.pathname.match(/^\/(?:embed|v|live|shorts)\/([^/]+)/)?.[1]
   if (!id || !/^[\w-]+$/.test(id)) return
-  let player: Player | undefined
-  for (const script of document?.querySelectorAll("script") ?? []) {
-    const match = script.textContent?.match(/\bytInitialPlayerResponse\s*=\s*(\{[\s\S]*\})\s*;?\s*$/)
-    if (match) {
-      player = parseJson<Player>(match[1])
-      if (player) break
-    }
-  }
-  const tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks
-  const track = Array.isArray(tracks) ? tracks.find(item => item?.kind !== "asr") ?? tracks[0] : undefined
-  const timedText = webUrl(track?.baseUrl, source.href)
+  const player = readPlayer(document)
   const saved = capturedResponses(capture, url => isYouTube(url.hostname) &&
     (url.pathname === "/api/timedtext" || url.pathname === "/transcript" || url.pathname === "/youtubei/v1/get_transcript") &&
     (url.searchParams.get("v") === id || (!url.searchParams.has("v") && url.origin === source.origin)))
-  let captions = saved.map(captionsFromApi).find(rows => rows.length) ?? []
-  if (!captions.length && timedText && isYouTube(timedText.hostname) && timedText.pathname === "/api/timedtext") {
-    timedText.searchParams.set("fmt", "json3")
-    captions = captionsFromApi(await readResponse(capture, timedText.href, fetcher))
+  let captions = captionsFromPage(document)
+  if (!captions.length) captions = saved.map(captionsFromApi).find(rows => rows.length) ?? []
+  if (!captions.length && fetcher) {
+    for (const timedText of captionTrackUrls(source, document).slice(0, 3)) {
+      captions = captionsFromApi(await readResponse(capture, timedText.href, fetcher))
+      if (captions.length) break
+    }
   }
-  if (!captions.length) captions = captionsFromPage(document)
   const html = transcriptHtml(captions, id)
   if (!html) return
   const title = player?.videoDetails?.title || articleTitle(document) || `YouTube Video ${id}`
