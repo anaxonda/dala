@@ -4,6 +4,7 @@ import test from "node:test"
 import { JSDOM } from "jsdom"
 import JSZip from "jszip"
 import type { Article, Capture, Fetcher } from "./types.ts"
+import { createReaderHtml } from "./vendor/reader.ts"
 
 const { window } = new JSDOM("")
 Object.assign(globalThis, {
@@ -151,6 +152,7 @@ for (const name of fixtureNames) {
 
     assert.deepEqual(metadata, python.metadata)
     assert.deepEqual(chapters.map(chapter => parse(chapter).title), python.chapters.map(chapter => chapter.title))
+    if (name === "substack") assert.equal(parse(chapters[0]).querySelectorAll("h1").length, 1)
     assert.deepEqual(navigationTitles(toc), navigationTitles(python.navigation))
     const spineTargets = new Set<string>()
     for (const { href } of tocEntries) {
@@ -207,6 +209,8 @@ test("bundles discussion chapters with their source and keeps image omissions sc
   assert.equal(main.querySelector("#intro > a")?.getAttribute("href"), nav[0].children![0].href + "#reply")
   assert.equal(discussion.querySelector("#reply > a")?.getAttribute("href"), nav[0].href + "#intro")
   assert.equal(discussion.body.lastElementChild?.querySelector("a")?.getAttribute("href"), article.url)
+  assert.equal(discussion.documentElement.lang, "en")
+  assert.equal((await load(nav[1].href)).documentElement.lang, "fr")
   assert.match(discussion.body.textContent ?? "", /1 image was left out/)
   assert.doesNotMatch(main.body.textContent ?? "", /left out/)
   const pkg = compare.parseFromString(await zip.file("book.opf")!.async("string"), "application/xml")
@@ -265,8 +269,35 @@ test("keeps the linked HN article and comments in separate chapters whether the 
     for (const anchor of discussion.querySelectorAll(".nav-btn[href]")) {
       assert.ok(discussion.getElementById(anchor.getAttribute("href")!.slice(1)))
     }
+    const reader = parse(await createReaderHtml(bytes))
+    const readerArrows = Array.from(reader.querySelectorAll("main a")).filter(link => /^[↑→⏮⏭]$/u.test(link.textContent ?? ""))
+    assert.deepEqual(new Set(readerArrows.map(link => link.textContent)), new Set(["↑", "→", "⏮", "⏭"]))
+    assert.ok(reader.querySelector('.pair[style*="--depth:1"]'), "Reader distinguishes replies from root comments")
+    for (const arrow of readerArrows) {
+      const href = arrow.getAttribute("href")
+      assert.ok(href?.startsWith("#") && reader.getElementById(href.slice(1)), "Reader thread navigation has a valid target")
+    }
     const metadata = compare.parseFromString(await raw("book.opf"), "application/xml")
     assert.deepEqual(Array.from(metadata.getElementsByTagName("dc:source"), source => source.textContent), [url, target])
     assert.ok(Number.isFinite(Date.parse(metadata.getElementsByTagName("dc:date")[0].textContent!)))
   }
+})
+
+test("preserves EPUB popup translation roles and renders translation layout styles", async () => {
+  const article: Article = {
+    url: "https://example.org/article", title: "Notes",
+    html: '<table class="dala-translation-pair"><tr><td>Hello</td><td class="dala-translation">Hallo</td></tr></table>' +
+      '<p>Welcome <a href="#note" epub:type="noteref" role="doc-noteref">[1]</a></p>' +
+      '<aside id="note" epub:type="footnote" role="doc-footnote">Willkommen</aside>',
+  }
+  const { bytes } = await makeBook("Notes", [{ article, page: { url: article.url } }])
+  const zip = await JSZip.loadAsync(bytes)
+  const doc = compare.parseFromString(await zip.file("c0.xhtml")!.async("string"), "application/xhtml+xml")
+  const namespace = "http://www.idpf.org/2007/ops"
+  assert.equal(doc.querySelector("a[role='doc-noteref']")?.getAttributeNS(namespace, "type"), "noteref")
+  assert.equal(doc.querySelector("aside[role='doc-footnote']")?.getAttributeNS(namespace, "type"), "footnote")
+  assert.match(doc.querySelector("style")?.textContent ?? "", /\.dala-translation-pair td\{width:50%;vertical-align:top/)
+  const reader = parse(await createReaderHtml(bytes))
+  const footnote = reader.querySelector("a.fnref")?.getAttribute("href")
+  assert.match(footnote ? reader.getElementById(footnote.slice(1))?.textContent ?? "" : "", /Willkommen/)
 })

@@ -22,7 +22,7 @@ type Block = (
 	  }
 	| { kind: "text"; html: string; tag: string }
 	| { kind: "image"; src: string; alt: string }
-) & { anchors?: string[]; footnote?: boolean };
+) & { anchors?: string[]; footnote?: boolean; replyDepth?: number };
 
 /** Links inside the book: each kept link's target, by its marker number. */
 type LinkContext = { base: string; keys: string[] };
@@ -195,7 +195,9 @@ async function createReaderHtml(
 	const links: string[] = [];
 	// Ids met since the last block; they all point at the next block.
 	let pending: string[] = [];
+	let threadLevel = 0;
 	const push = (block: Block) => {
+		if (threadLevel > 1) block.replyDepth = Math.min(5, threadLevel - 1);
 		block.anchors = pending;
 		pending = [];
 		(sections.at(-1) as Section).blocks.push(block);
@@ -324,7 +326,10 @@ async function createReaderHtml(
 				}
 				return;
 			}
+			const comment = tag === "li" && id?.startsWith("c_");
+			if (comment) threadLevel++;
 			walk(element, footnote);
+			if (comment) threadLevel--;
 		};
 		// The children of a container, in order. Text written straight into
 		// a container (a <div>, <blockquote> or <body> rather than a <p>), as
@@ -472,6 +477,7 @@ async function createReaderHtml(
 							target: "",
 							machine: false,
 							tag: "p",
+							replyDepth: block.replyDepth,
 							...(block.anchors ? { anchors: block.anchors } : {}),
 						}
 					: block,
@@ -1009,7 +1015,7 @@ function renderHtml(book: {
 				const target = block.target
 					? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
 					: `<div class="tgt none"></div>`;
-				return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
+				return `<div class="pair${heading}"${block.replyDepth ? ` style="--depth:${block.replyDepth}"` : ""} id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
 			});
 			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${inBlocks(items)}\n</section>`;
 		})

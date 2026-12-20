@@ -50,6 +50,8 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     .hn-comments ol ol { border-left: 1px solid #aaa; }
     .nav-btn { min-width: 1.4em; display: inline-block; text-align: center; }
     .nav-btn.ghost { visibility: hidden; }
+    .dala-translation-pair td { width: 50%; vertical-align: top; }
+    .dala-translation { font-style: italic; }
   `
   doc.head.append(style)
   const clean = createDOMPurify(window)

@@ -56,6 +56,7 @@ main{max-width:var(--main);margin:0 auto;padding:24px 24px 80px}
 .book-details li a{display:block;padding:.6em 0;text-decoration:none}
 .book-details a{color:var(--accent)}
 .src .thread-link,.solo .thread-link{font:18px system-ui,sans-serif;display:inline-block;text-align:center;min-width:2em;padding:.3em;border:1px solid var(--line);border-radius:6px;margin-left:.35em}
+html[data-plain] .chapter .pair[style]{padding-left:calc(var(--depth,0) * min(1.2em,3vw));border-left:2px solid var(--line)}
 .pair:has(.thread-link){border-top:1px solid var(--line);margin-top:1.2em;padding-top:.7em}
 .book-details a:hover{text-decoration:underline}
 body.paged .book-details{overflow:auto}

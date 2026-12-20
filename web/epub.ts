@@ -6,8 +6,8 @@ import type { Article, Capture, Fetcher } from './types.ts'
 
 const xml = (s: string) => s.replace(/[&<>"]/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]!))
-const xhtml = (title: string, body: string) =>
-  `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${xml(title)}</title><style>
+const xhtml = (title: string, body: string, language: string) =>
+  `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xml(language)}" xml:lang="${xml(language)}"><head><title>${xml(title)}</title><style>
   img{max-width:100%;height:auto}pre{white-space:pre-wrap}
   .post-meta,.missing-article{border:1px solid #aaa;padding:.5em 1em}
   .post-meta p,.missing-article p{margin:.4em 0}
@@ -19,6 +19,9 @@ const xhtml = (title: string, body: string) =>
   .nav-bar{white-space:nowrap;margin-left:.5em}
   .nav-btn{display:inline-block;min-width:1.4em;text-align:center}
   .nav-btn.ghost{visibility:hidden}
+  .dala-translation-pair{width:100%;table-layout:fixed}
+  .dala-translation-pair td{width:50%;vertical-align:top;overflow-wrap:anywhere}
+  .dala-translation{font-style:italic}
   </style></head><body>${body}</body></html>`
 
 interface TocEntry {
@@ -70,6 +73,9 @@ export async function makeBook(
   const missingByChapter: number[] = []
   const purifier = createDOMPurify(window)
   const savedAt = new Date().toISOString()
+  const preferredLanguage = lang && lang !== 'und' ? lang : undefined
+  const languages = [...new Set(chapters.map(c=>c.article.language || 'en'))]
+  const bookLanguage = preferredLanguage ?? (languages.length === 1 ? languages[0] : 'mul')
   async function writeChapter(
     { id, title, body, heading = title, metadata = '' }: ChapterContent, article: Article, page: Capture,
     chapterFilesByAnchor: Map<string, string>,
@@ -117,7 +123,8 @@ export async function makeBook(
       ? `<p>${chapterMissing} ${chapterMissing === 1 ? 'image was' : 'images were'} left out of this chapter because ${chapterMissing === 1 ? 'it could' : 'they could'} not be saved.</p>`
       : ''
     const content = new XMLSerializer().serializeToString(body)
-    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}<p><a href="${xml(article.url)}">Source</a></p>`))
+    const chapterLanguage = preferredLanguage ?? article.language ?? 'en'
+    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}<p><a href="${xml(article.url)}">Source</a></p>`,chapterLanguage))
     manifest += `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`
     spine += `<itemref idref="${id}"/>`
     return chapterMissing
@@ -127,7 +134,7 @@ export async function makeBook(
     const fragment = purifier.sanitize(article.html, {
       RETURN_DOM_FRAGMENT:true,
       FORBID_TAGS:['svg','math','style','form','input','button','audio','video','source','track','link','meta','base'],
-      ALLOWED_ATTR:['class','src','href','alt','title','id','colspan','rowspan','lang','dir','data-dala-image-fallback'],
+      ALLOWED_ATTR:['class','src','href','alt','title','id','colspan','rowspan','lang','dir','epub:type','role','data-dala-image-fallback'],
       ALLOW_DATA_ATTR:false,
     })
     if (!fragment) throw Error("Could not sanitize article")
@@ -177,7 +184,7 @@ export async function makeBook(
     missingByChapter.push(chapterMissing)
     missing += chapterMissing
   }
-  zip.file('nav.xhtml',xhtml(title,`<nav epub:type="toc"><h1>Contents</h1>${tocHtml(toc)}</nav>`))
+  zip.file('nav.xhtml',xhtml(title,`<nav epub:type="toc"><h1>Contents</h1>${tocHtml(toc)}</nav>`,bookLanguage))
   const creators = [...new Set(chapters.map(c=>c.article.author || 'Webpage'))]
   const sources = new Set<string>()
   for (const { article } of chapters) {
@@ -186,8 +193,6 @@ export async function makeBook(
       if (source) sources.add(source.href)
     }
   }
-  const languages = [...new Set(chapters.map(c=>c.article.language || 'en'))]
-  const bookLanguage = lang && lang !== 'und' ? lang : languages.length === 1 ? languages[0] : 'mul'
   zip.file('book.opf',`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
     <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
       <dc:identifier id="uid">urn:uuid:${crypto.randomUUID()}</dc:identifier>
