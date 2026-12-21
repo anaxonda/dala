@@ -17,7 +17,7 @@ function loadCapture(toast:typeof publisherToast, offer:typeof storyTab, pending
   const root=document.documentElement
   const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
   function listen(tab:Window, origin:string, handler:(data:any)=>void) {
-    const timer=setTimeout(()=>{removeEventListener('message',reply);ui.show('Timed out',0)},60000)
+    const timer=setTimeout(()=>{removeEventListener('message',reply);ui.show('Timed out',0)},tab===window?10000:60000)
     function reply(e:MessageEvent){
       if(e.source===tab && e.origin===origin && (e.data?.ready===id || e.data?.received===id || e.data?.failed===id || e.data?.id===id && e.data.type==='dala:added')){
         if(e.data.ready===id){
