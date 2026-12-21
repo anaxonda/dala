@@ -101,6 +101,7 @@ function capturedThread(doc: Document | undefined): { post?: RedditPost; comment
 
 export async function extractReddit(
   capture: Capture, document: Document | undefined, linked: LinkedArticle, fetcher?: Fetcher,
+  findLinked?: (url:string) => Capture | undefined,
 ): Promise<Extracted | undefined> {
   const source = new URL(capture.url)
   const api = new URL(source)
@@ -133,21 +134,23 @@ export async function extractReddit(
     (target?.hostname === "v.redd.it" ? target : undefined)
   const preview = webUrl(decodeEntities(post.preview_image || post.preview?.images?.[0]?.source?.url || ""), capture.url)
   let html = ""
+  let linkedArticle: Extracted["linkedArticle"]
   if (post.selftext_html) html = htmlBody(post.selftext_html)
   else if (post.selftext) html = `<p>${escapeHtml(post.selftext)}</p>`
   else if (target && /\.(?:jpe?g|png|webp|gif)$/i.test(target.pathname)) {
     html = `<p><img src="${escapeHtml(target.href)}" alt="${escapeHtml(post.title)}"></p>`
-  } else if (video || preview) {
+  } else if (video || (preview && !(target && !isRedditHost(target.hostname) && findLinked?.(target.href)))) {
     if (preview) html = `<p><img src="${escapeHtml(preview.href)}" alt="${escapeHtml(post.title)}"></p>`
     const link = video ?? target
     if (link) html += `<p><a href="${escapeHtml(link.href)}">${video ? "Open Reddit video" : "Open Reddit media"}</a></p>`
   } else if (target && target.href !== source.href) {
     const article = !isRedditHost(target.hostname) ? await linked(target.href) : undefined
+    if (article) linkedArticle = {url:target.href, title:article.title, author:article.author}
     html = article?.html || `<p><a href="${escapeHtml(target.href)}">${escapeHtml(target.href)}</a></p>`
   }
 
   return {
-    title: post.title, author: byline(post.author) || "Reddit", tocTitle: "Post", discussionLayout: "nested",
+    linkedArticle, title: post.title, author: byline(post.author) || "Reddit", tocTitle: "Post", discussionLayout: "nested",
     html: html + commentsHtml(comments, "Reddit Comments"),
   }
 }

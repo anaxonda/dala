@@ -20,8 +20,60 @@ export function receive(
 ):()=>void {
   if(typeof window==='undefined') return ()=>{}
   const id=new URLSearchParams(window.location.search).getAll('__dala_receive').at(-1)
-  if(!id) return ()=>{}
-  return receiveCapture(id,page=>onPage(withSummary(page)),message=>onError?.(Object.assign(new Error(message), {code:'handoff'})))
+  const channel = typeof BroadcastChannel === "function"
+    ? new BroadcastChannel("dala:queue:" + location.pathname) : undefined
+  const tab = crypto.getRandomValues(new Uint32Array(3)).join("-")
+  let ownsQueue = !id
+  const fail = (message:string) => onError?.(Object.assign(new Error(message), {code:"handoff"}))
+  // A cross-site bookmark may open a separate receiver. Select one existing
+  // queue and wait for its callback before acknowledging the publisher.
+  if (channel) channel.onmessage = async ({data}) => {
+    if (!ownsQueue) return
+    if (data?.find) channel.postMessage({offer:tab,to:data.find})
+    if (data?.to !== tab || !data.page) return
+    try {
+      await onPage(data.page)
+      channel.postMessage({to:data.from,accepted:true})
+    } catch (error) {
+      channel.postMessage({to:data.from,error:String(error)})
+    }
+  }
+  function forward(page:Capture):Promise<boolean> {
+    if (!channel || ownsQueue) return Promise.resolve(false)
+    const peers = channel
+    return new Promise((resolve,reject) => {
+      let sent = false
+      const finish = (ok:boolean,error?:string) => {
+        peers.removeEventListener("message",reply)
+        clearTimeout(timer)
+        if (error) reject(Error(error))
+        else resolve(ok)
+      }
+      let timer = setTimeout(()=>finish(false),500)
+      function reply({data}:MessageEvent) {
+        if (data?.to !== tab) return
+        if (data.offer && !sent) {
+          sent = true
+          clearTimeout(timer)
+          timer = setTimeout(()=>finish(false),10000)
+          peers.postMessage({to:data.offer,from:tab,page})
+        } else if (sent && data.accepted) finish(true)
+        else if (sent && data.error) finish(false,data.error)
+      }
+      peers.addEventListener("message",reply)
+      peers.postMessage({find:tab})
+    })
+  }
+  const stop = id && receiveCapture(id,async raw=>{
+    const page = withSummary(raw)
+    if (await forward(page)) {
+      setTimeout(()=>window.close(),250)
+    } else {
+      await onPage(page)
+      ownsQueue = true
+    }
+  },fail,true)
+  return () => { if (stop) stop(); channel?.close() }
 }
 
 /** Detect the extension's marker on the current page. */

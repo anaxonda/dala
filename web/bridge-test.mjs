@@ -93,6 +93,7 @@ try {
         if (event.data?.type === 'dala:add') window.extensionWasCalled = true
       })
     })
+    await shellPage.evaluate(()=>{window.received=undefined})
     const newTab = context.waitForEvent('page')
     // Run the bookmark as browser chrome would, including on CSP pages.
     await publisherPage.evaluate(decodeURIComponent(code.slice('javascript:'.length)))
@@ -105,9 +106,9 @@ try {
     assert.equal(receiverURL.searchParams.get('channel'), 'early access')
     assert.match(receiverURL.search, /^\?mode=read&channel=early%20access&__dala_receive=/)
     assert.equal(receiverURL.hash, '#library')
-    await receiver.waitForFunction(() => window.received || window.receiveError)
-    assert.equal(await receiver.evaluate(() => window.receiveError), undefined)
-    const capture = await receiver.evaluate(() => window.received)
+    await shellPage.waitForFunction(() => window.received || window.receiveError)
+    assert.equal(await shellPage.evaluate(() => window.receiveError), undefined)
+    const capture = await shellPage.evaluate(() => window.received)
     assert.equal(capture.url, url)
     assert.equal(capture.via, 'bookmarklet')
     if(path===testUrl){

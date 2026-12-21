@@ -3,7 +3,7 @@ import { isYouTube } from "./drivers/youtube.ts"
 import { parseHtml, readJson, readResponse, webUrl } from "./drivers/shared.ts"
 import type { Article, Capture, Fetcher } from "./types.ts"
 
-export interface ContentOptions {
+export interface ContentOptions extends Pick<ExtractOptions, "findLinked" | "onLinked"> {
   noComments?: boolean
   commentsOnly?: boolean
   hnComments?: boolean
@@ -132,6 +132,7 @@ function addThumbnails(doc: Document, source: string) {
 export async function extractWithContent(page: Capture, options: ContentOptions, fetcher?: Fetcher): Promise<Article> {
   if (options.noComments && options.commentsOnly) throw Error("Choose either No comments or Comments only.")
   const extraction: ExtractOptions = {
+    findLinked: options.findLinked, onLinked: options.onLinked,
     forum: forumOptions(options), commentsOnly: options.commentsOnly, noComments: options.noComments,
   }
   let article = options.archive

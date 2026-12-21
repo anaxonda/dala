@@ -11,6 +11,8 @@ import { extractYouTube, isYouTube } from "./drivers/youtube.ts"
 import type { Article, Capture, Fetcher } from "./types.ts"
 
 export interface ExtractOptions {
+  findLinked?: (url:string) => Capture | undefined
+  onLinked?: (capture:Capture) => void
   forum?: ForumOptions
   commentsOnly?: boolean
   noComments?: boolean
@@ -24,8 +26,29 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
     if (options.commentsOnly) return
     const target = webUrl(url, source.href)
     if (!target || target.href === source.href) return
-    const article = await extractSource({ url: target.href, responses: capture.responses }, fetcher, async () => undefined,
-      { noComments: options.noComments })
+    const readSaved = async (saved:Capture) => {
+      const page = {...saved, url:saved.finalUrl || saved.url,
+        html:saved.html ?? saved.responses?.[saved.url]}
+      const article = await extractSource(page, fetcher, async () => undefined, {noComments:options.noComments})
+      if (!article.html) return
+      options.onLinked?.(saved)
+      return article
+    }
+    const saved = options.findLinked?.(target.href)
+    if (saved) return readSaved(saved)
+    // A short link may only reveal the publisher URL on the normal fetch.
+    // Do not probe redirects or send a second request just to match a queue.
+    let redirected:Capture|undefined
+    const get = fetcher && (async (address:string) => {
+      const response = await fetcher(address)
+      if (address === target.href && response.redirected && response.url) {
+        redirected = options.findLinked?.(response.url)
+      }
+      return response
+    })
+    const article = await extractSource({url:target.href, responses:capture.responses}, get, async () => undefined,
+      {noComments:options.noComments})
+    if (redirected) return readSaved(redirected)
     if (article.html) return article
   }
   const article = await extractSource(capture, fetcher, linked, options)
@@ -38,7 +61,7 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
 
 async function extractSource(
   capture: Capture, fetcher: Fetcher | undefined, linked: (url: string) => Promise<Article | undefined>,
-  { forum, noComments }: ExtractOptions,
+  { forum, noComments, findLinked }: ExtractOptions,
 ): Promise<Article> {
   const source = new URL(capture.url)
   const savedHtml = capture.html ?? capture.responses?.[source.href]
@@ -48,7 +71,7 @@ async function extractSource(
   const reddit = isRedditHost(source.hostname)
   const youtube = isYouTube(source.hostname)
   if (hn) article = await extractHn(capture, document, linked, fetcher, noComments)
-  else if (reddit) article = await extractReddit(capture, document, linked, fetcher)
+  else if (reddit) article = await extractReddit(capture, document, linked, fetcher, findLinked)
   else if (youtube) article = await extractYouTube(capture, document, fetcher)
   else if (isSubstack(capture, document)) article = await extractSubstack(capture, document, fetcher, noComments)
 
@@ -58,7 +81,7 @@ async function extractSource(
       capture = { ...capture, html }
       document = parseHtml(html)
       if (hn) article = await extractHn(capture, document, linked, undefined, noComments)
-      else if (reddit) article = await extractReddit(capture, document, linked)
+      else if (reddit) article = await extractReddit(capture, document, linked, undefined, findLinked)
       else if (youtube) article = await extractYouTube(capture, document, fetcher)
       else if (isSubstack(capture, document)) article = await extractSubstack(capture, document, fetcher, noComments)
     }

@@ -45,7 +45,7 @@ export const version = ${JSON.stringify(version)};
 export function describe() {
   return {version, functions:{
     bookmarklet:["siteUrl"], receive:["onPage","onError"], extensionPresent:[], extensionInfo:["timeoutMs"],
-    capture:["url","fetcher","signal","onProgress"],
+    capture:["url","fetcher","signal","onProgress"], linkedStatus:["page","captures"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],
     printCss:["pageSize"], printHtml:["epub","pageSize","stylesheetUrl","onProgress","signal"]
@@ -64,6 +64,7 @@ function init(runtime) {
 let instance;
 function engine() { return instance ??= init(globalThis.document ? globalThis : workerDom()); }
 export const capture = (...args)=>engine().capture(...args);
+export const linkedStatus = (...args)=>engine().linkedStatus(...args);
 export const makeEpub = (...args)=>engine().makeEpub(...args);
 export const printCss = (...args)=>engine().printCss(...args);
 export const printHtml = (...args)=>engine().printHtml(...args);

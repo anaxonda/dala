@@ -7,6 +7,8 @@ import { renderPrintHtml, type PdfPageSize } from "./output.ts"
 import { summarize, translate, type TranslationOptions } from "./translate.ts"
 import type { Article, Capture, Fetcher } from "./types.ts"
 
+import { linkedQueue } from "./linked.ts"
+export { linkedStatus } from "./linked.ts"
 export { printCss } from "./output.ts"
 
 interface Job {
@@ -94,7 +96,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       const body = await response.text()
       if (!body.trim()) throw Error()
       job.onProgress?.(1, 1, "Page added")
-      return withSummary({url:url.href, via:"paste", ...(api ? {responses:{[api]:body}} : {html:body})})
+      return withSummary({url:url.href, via:"paste", ...(api ? {responses:{[api]:body}} : {html:body, finalUrl:response.url || url.href})})
     } catch (error) {
       check(job)
       if (error instanceof Error && "code" in error && error.code === "rate-limit") throw error
@@ -134,13 +136,16 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
     const translation = options.translation && service(options.translation, options.translation.targetLanguage)
     const summary = options.summary === true ? translation : options.summary || undefined
     if (options.summary && !summary) throw failure("key", "Choose an AI service and enter your key for summaries.")
-    for (const [index, page] of pages.entries()) {
+    const queue = linkedQueue(pages)
+    for (const [index, page] of queue.work.entries()) {
+      if (queue.used.has(page)) continue
+      let linked:Capture|undefined
       options.onProgress?.(index, total, "Reading " + page.url)
       check(options)
       let article: Article
       try {
         if (isSetupPage(source(page.url)) && (!page.html || page.via === "paste")) throw failure("cors", setupAdvice)
-        article = await extractWithContent(page, content, get)
+        article = await extractWithContent(page, {...content,findLinked:queue.find,onLinked:item=>{linked=item}}, get)
       } catch (error) {
         check(options)
         if (pages.length === 1) throw error
@@ -152,8 +157,9 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
       })
       if (summary) article = await summarize(article, service(summary), options.signal)
       if (translation) article = await translate(article, translation, options.signal)
-      chapters.push({article, page})
+      chapters.push({article, page:queue.attach(page,linked)})
     }
+    chapters.sort(queue.compare)
     if (!chapters.length) throw failure("empty", "No readable pages were found.")
     options.onProgress?.(total - 1, total, "Making the book")
     check(options)

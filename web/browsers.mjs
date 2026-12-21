@@ -137,6 +137,8 @@ try {
         })
         await blocked.getByText('Added ✓ (3 in queue)').waitFor()
         await blocked.getByRole('button',{name:'Remove '+isolated+' from the queue'}).click()
+        await blocked.locator('#queue li').filter({hasText:isolated}).waitFor({state:'detached'})
+        await site.locator('#queue li').filter({hasText:isolated}).waitFor({state:'detached'})
         await blocked.close()
         const readable='https://example.org/public-post'
         await context.route(readable,route=>route.fulfill({
@@ -171,20 +173,20 @@ try {
         await site.getByRole('checkbox',{name:'Select all',exact:true}).uncheck()
 
         const hn='https://news.ycombinator.com/item?id=42'
-        const linked='https://example.org/linked-news-article'
+        const linked=articleOrigin+'/linked-news-article'
         await context.route('https://hn.algolia.com/api/v1/items/42',route=>route.fulfill({
           headers:{'access-control-allow-origin':'*'},
           json:{title:'Pasted Hacker News story',url:linked,children:[{author:'reader',text:'Discussion included in the EPUB.'}]},
         }))
-        await context.route(linked,route=>route.abort())
+        await context.route(linked,route=>route.request().isNavigationRequest()?route.continue():route.abort())
         await site.fill('#links',hn)
         await site.fill('#title','Streams & rivers')
         const downloaded=site.waitForEvent('download')
         await site.click('#download')
         const zip=await JSZip.loadAsync(await readFile(await (await downloaded).path()))
         const hnRow=site.locator('#queue li').filter({hasText:hn})
-        assert.match(await hnRow.innerText(),/Hacker News discussion is ready. Dala couldn’t save the linked article./)
-        assert.equal(await hnRow.getByRole('link',{name:'Open linked article'}).getAttribute('href'),linked)
+        assert.match(await hnRow.innerText(),/Article missing: open it and tap the bookmarklet/)
+        assert.equal(await hnRow.getByRole('link',{name:'open it'}).getAttribute('href'),linked)
         assert.equal(await site.locator('#links').inputValue(),'')
         assert.equal(await zip.file('mimetype').async('text'),'application/epub+zip')
         const chapters=(await Promise.all(zip.file(/\.xhtml$/).map(entry=>entry.async('text')))).join('')
@@ -192,6 +194,18 @@ try {
         assert.match(chapters,/<img[^>]*alt="Fallback illustration"/)
         assert.match(chapters,/Discussion included in the EPUB/)
         assert.ok(zip.file('img0.png'))
+        await page.goto(linked)
+        await run()
+        await hnRow.getByText('Article ✓').waitFor()
+        await site.fill('#title','Linked test')
+        const repaired=site.waitForEvent('download')
+        await site.click('#download')
+        const joined=await JSZip.loadAsync(await readFile(await (await repaired).path()))
+        assert.match(await joined.file('c2.xhtml').async('text'),/Read the marker twice/)
+        assert.match(await joined.file('c2-discussion-1.xhtml').async('text'),/Discussion included/)
+        assert.equal(joined.file('c3.xhtml'),null)
+        await site.locator('#books li').filter({hasText:'Linked test'}).getByRole('button',{name:'Remove'}).click()
+        await site.locator('#books li').filter({hasText:'Linked test'}).waitFor({state:'detached'})
         await site.reload()
         await site.getByRole('button',{name:'Clear queue',exact:true}).click()
         await site.locator('#queue li').first().waitFor({state:'detached'})
@@ -206,7 +220,7 @@ try {
         assert.equal(await reader.locator('[data-layout]:visible').count(),0)
         assert.doesNotMatch(await reader.locator('.titlepage').innerText(),/\bUND\b/i)
         assert.ok(await reader.locator('html').getAttribute('data-book-id'))
-        assert.equal(await reader.locator('.titlepage').getByRole('link',{name:'example.org',exact:true}).getAttribute('target'),'_blank')
+        assert.equal(await reader.locator('.titlepage a[href="'+linked+'"]').getAttribute('target'),'_blank')
         await reader.getByRole('button',{name:'Text settings'}).click()
         await reader.locator('#textset').waitFor()
         await reader.getByRole('button',{name:'Text settings'}).click()

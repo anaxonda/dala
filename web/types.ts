@@ -3,6 +3,7 @@ export interface Capture {
   title?: string
   comments?: number
   url: string
+  finalUrl?: string
   html?: string
   missing?: number // unavailable images at capture or last conversion
   responses?: Record<string, string>

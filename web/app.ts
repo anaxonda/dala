@@ -1,3 +1,4 @@
+import { linkedQueue, hnTarget } from "./linked.ts"
 import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import type { ExtensionJob } from './extension-options.ts'
 import JSZip from 'jszip'
@@ -67,6 +68,7 @@ function renderSelection() {
   $('delete-selected').disabled=count===0
 }
 function render() {
+  const links=linkedQueue(queue)
   const currentUrls=new Set(queue.map(page=>page.url))
   for(const url of selected) if(!currentUrls.has(url)) selected.delete(url)
   $('queue').replaceChildren(...queue.map(page=>{
@@ -104,16 +106,21 @@ function render() {
       warning.textContent=omission(page.missing)+(extension?'. Try reloading the article.':'. Try adding this page with the extension.')
       row.append(warning)
     }
-    const missingUrl=page.missingLinkedArticle ?? page.article?.missingLinkedArticle
+    const missingUrl=page.missingLinkedArticle ?? page.article?.missingLinkedArticle ??
+      (!page.article && !extension ? hnTarget(page) : undefined)
     if(missingUrl && /^https?:\/\//i.test(missingUrl)){
       const warning=document.createElement('small')
+      if(links.find(missingUrl)){
+        warning.textContent='Article ✓'
+        row.append(warning)
+        return row
+      }
       const articleLink=document.createElement('a')
       articleLink.href=missingUrl
       articleLink.target='_blank'
       articleLink.rel='noopener noreferrer'
-      articleLink.textContent='Open linked article'
-      warning.append('Hacker News discussion is ready. Dala couldn’t save the linked article. ',articleLink,
-        extension?' and add it from the extension.':' and use Add to Dala, or download this thread with the extension.')
+      articleLink.textContent='open it'
+      warning.append('Article missing: ',articleLink,extension?' and add it from the extension':' and tap the bookmarklet')
       row.append(warning)
     }
     return row
@@ -187,7 +194,15 @@ async function prepareLink(href:string):Promise<Queued> {
   if(isSetupPage(url)) throw Error(setupAdvice)
   const page:Queued={url:href,via:'paste'}
   if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
-    try { page.article=await extract(page,network) }
+    try {
+      page.article=await extract(page,async target=>{
+        const response=await network(target)
+        if(response.ok && new URL(target).hostname==='hn.algolia.com'){
+          page.responses={[target]:await response.clone().text()}
+        }
+        return response
+      })
+    }
     catch { /* Keep a checklist entry so the user can add the rendered page. */ }
   } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
     try {
@@ -202,6 +217,7 @@ async function prepareLink(href:string):Promise<Queued> {
       const response = await network(href)
       if (response.ok && /^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
         page.html = await response.text()
+        page.finalUrl = response.url || href
       }
     } catch { checkJob() }
   }
@@ -360,7 +376,10 @@ async function convert(pages:Queued[],original=false) {
   const chapters:{article:Article,page:Queued}[]=[]
   const translateBook=!original && !!options.translation.provider
   const customize=options.noComments || options.commentsOnly || options.hnComments || options.archive || options.thumbnails || options.forum
-  for(const [i,page] of pages.entries()){
+  const links=linkedQueue(pages)
+  for(const [i,page] of links.work.entries()){
+    if(links.used.has(page)) continue
+    let linked:Capture|undefined
     advance(i,pages.length+1)
     $('finish').hidden=finishing || !chapters.length
     status('Preparing '+(i+1)+' of '+pages.length+' · '+page.url)
@@ -368,8 +387,10 @@ async function convert(pages:Queued[],original=false) {
       // HN's CSP can leave the bookmarklet with only the displayed thread.
       // Its public API can still provide structured replies from the site.
       const hn=new URL(page.url).hostname==='news.ycombinator.com'
-      const source=page.article && !customize?page.article:
-        await extractWithContent(page,options,extension || customize || hn || !page.html?network:undefined)
+      const target=page.article?.linkedArticle?.url
+      const reuse=page.article && !customize && !(target && links.find(target))
+      const source=reuse?page.article!:
+        await extractWithContent(page,{...options,findLinked:links.find,onLinked:item=>{linked=item}},extension || customize || hn || !page.html?network:undefined)
       checkJob()
       let article=source
       if(!original && (options.summary || translateBook)){
@@ -384,11 +405,11 @@ async function convert(pages:Queued[],original=false) {
         }
       }
       checkJob()
-      chapters.push({article,page})
+      chapters.push({article,page:links.attach(page,linked)})
     } catch(error) {
       if(finishing && controller?.signal.aborted){
         controller=new AbortController()
-        retryPages.push(...pages.slice(i))
+        retryPages.push(...links.work.slice(i).filter(item=>!links.used.has(item)))
         break
       }
       checkJob()
@@ -398,6 +419,7 @@ async function convert(pages:Queued[],original=false) {
       if(pages.length===1) throw error
     }
   }
+  chapters.sort(links.compare)
   $('finish').hidden=true
   $('retry').hidden=!retryPages.length
   if(!chapters.length) throw Error('No pages could be saved. Open them and use Add to Dala, then retry.')
