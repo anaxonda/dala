@@ -1,3 +1,15 @@
+## 2026-12-21 UTC · Final test builds and nine-row review
+
+Use **787f251727170fd27bbd2ba94c948447d4da8565** for the shell pin and both unpacked builds. [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50718958031) succeeded and all live SHA-256 values matched. This supersedes 02b76ed below. Both popup and settings display build 787f25172717. The shell API is unchanged from that milestone. Chromium and Firefox passed the close, keep and sole-receiver checks. The extension regression test covers an oversized Wikipedia page with a delayed map icon.
+
+| lib/ file | SHA-256 |
+| --- | --- |
+| dala.js | `0bc05e83b11358904d175733adbcbaa3e022693447c505fb99c72e2aa00d60d1` |
+| capture.js | `9d625f92e59352aa050fce3f1b5a55b5c6d729dc9930665b481b879cdd87ef6d` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+[Decision report](parity-report.md) · [Per-row file grades](parity-paired.md) · [61 EPUBs and 40 diffs](../parity-out/paired/index.html) · [Prior evidence](../parity-out/paired-before-review/index.html). Nine rows rerun on all three paths, twelve retained. The extension has 16 same, 2 better and 3 worse. The bookmarklet has 12 same, 2 better and 7 worse. Automatic counts and exact-pair reading reviews are separate. Smithsonian still fails. Both Wikipedia rows still flag HTML files stored as SVG in master, with linked PNG previews in both candidates. The bookmarklet additionally loses content on 05, 14, 20 and 23. Merge remains on hold. No translation or Cloudflare work in this round.
+
 ## 2026-12-21 UTC · Receiver and test builds published
 
 Disk hold lifted at 8.2 GiB. The [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50718110525) and both unpacked test builds use `02b76ed683d9d9c168865b5184bfb910c662b7e8`. Live SHA-256 checks matched the local files.

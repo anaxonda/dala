@@ -1,6 +1,10 @@
 # Can the bookmarklet replace master?
 
-## After extraction fixes · 21 December 2026 UTC
+## Nine-row follow-up · 21 December 2026 UTC
+
+The [latest 21-row set](parity-paired.md) combines nine new comparisons and twelve unchanged rows. The bookmarklet retained 96.2% of all master words and matched 124/146 picture files (84.9%). Its 20 successful books retained 97.8% of words with a median of 99.1% and matched 124/139 files. The extension retained 97.4% of words and matched 134/146. Five unmatched Wikipedia files in master contain HTML. Both browser paths show PNG previews and the Apollo map icon. Both now keep Cloudflare’s two hidden placeholders and Aeon’s separate cover rendition. The remaining ten bookmarklet-only picture losses and Smithsonian’s seven missing pictures are detailed in the [decision report](parity-report.md). No relay was used. The current bookmarklet measured 3,529 bytes. The measurements and installation details below describe earlier builds.
+
+## Previous extraction round · 21 December 2026 UTC
 
 **Keep the bookmarklet available and hold the merge.** Without a relay it retained 96.0% of all reference words and matched 126/150 pictures (84.0%), up from 90.5% and 104/144 (72.2%) in the first trial. On the 20 successful downloads it retained 97.6% of words and 126/143 pictures (88.1%). Median page retention rose from 97.6% to 99.1%. Thirteen pages reached 98%, up from nine. Eight passed the combined review, up from five. [All 21 fresh comparisons](parity-paired.md) · [Local EPUBs and chapter diffs](../parity-out/paired/index.html)
 
