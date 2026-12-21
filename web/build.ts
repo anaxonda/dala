@@ -68,7 +68,7 @@ const footer = `
 export const version = ${JSON.stringify(version)};
 export function describe() {
   return {version, functions:{
-    bookmarklet:["siteUrl"], receive:["onPage","onError"], afterForward:["choice"], extensionPresent:[], extensionInfo:["timeoutMs"],
+    bookmarklet:["siteUrl"], receive:["onPage","onError","appName"], afterForward:["choice"], extensionPresent:[], extensionInfo:["timeoutMs"],
     fromPdf:["bytes","url","name","signal","onProgress"], capture:["url","fetcher","signal","onProgress"], relay:["url","turnstileSiteKey","onSource","onError","consented","appName","addHint"], linkedStatus:["page","captures"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],

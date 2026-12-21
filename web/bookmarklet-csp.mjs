@@ -68,7 +68,7 @@ try {
       await page.setContent('<title>Just a moment...</title><p>Verifying you are human</p>')
       const beforeCheck=context.pages().length
       await page.evaluate(decodeURIComponent(code.slice('javascript:'.length)))
-      assert.equal(await page.getByRole('alert').innerText(),'Open the page, wait for the check to finish, then add it again.')
+      assert.equal(await page.locator('[data-dala-check]').getAttribute('data-dala-check'),'Open the page, wait for the check to finish, then add it again.')
       assert.equal(context.pages().length,beforeCheck)
       for(const path of ['/allowed','/blocked','/blocked-popup']){
         const before={captureRequests,collected}

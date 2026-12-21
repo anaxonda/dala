@@ -107,7 +107,7 @@ def handoff(app, article, data, work):
         if check.count():
             data["handoff"] = "verification"
             data["loader"] = "not requested"
-            raise RuntimeError(check.first.inner_text(timeout=2000))
+            raise RuntimeError(check.first.get_attribute("data-dala-check") or check.first.inner_text(timeout=2000))
         if monotonic() > deadline:
             raise TimeoutError("No page reached the queue")
         save = article.get_by_text("Save page for Dala", exact=True)

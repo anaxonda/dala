@@ -1,3 +1,4 @@
+import { publisherToast } from "./publisher-toast.ts"
 import { verificationAdvice, verificationPending } from "./verification.ts"
 import { storyTarget } from "./linked.ts"
 import { storyTab } from "./story-tab.ts"
@@ -6,40 +7,37 @@ import type { Capture } from './types.ts'
 
 // This function is serialized as the installed bookmark. Keep its handoff
 // compatible with future capture.js releases and the existing extension bridge.
-function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, pdf:typeof pdfDocumentUrl, advice:string, site:string, asset?:string) {
-  // The publisher may block capture.js or isolate the tab from its opener.
-  // Show the advice here before reserving a popup or copying any challenge.
-  document.querySelector('[data-dala-check]')?.remove()
+function loadCapture(toast:typeof publisherToast, offer:typeof storyTab, pending:typeof verificationPending, pdf:typeof pdfDocumentUrl, advice:string, site:string, asset?:string) {
+  const ui=toast(site)
   if(pending()){
-    const note=document.createElement('p')
-    note.setAttribute('role','alert')
-    note.setAttribute('data-dala-check','')
-    note.style.cssText='position:fixed;z-index:2147483647;top:0;left:0;right:0;background:white;color:black;font:16px system-ui;padding:12px'
-    note.textContent=advice
-    document.body.prepend(note)
-    setTimeout(()=>note.remove(),10000)
-    return
+    document.querySelector('[data-dala-toast]')?.setAttribute('data-dala-check',advice)
+    return ui.show(advice,0)
   }
+  const name=asset?'epub-tools':'Dala'
   const root=document.documentElement
   const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
-  function listen(tab:Window, origin:string, handler:(data:{ok?:boolean})=>void) {
-    addEventListener('message',function reply(e){
-      if(e.source===tab && e.origin===origin && (e.data?.ready===id || e.data?.id===id && e.data.type==='dala:added')){
+  function listen(tab:Window, origin:string, handler:(data:any)=>void) {
+    const timer=setTimeout(()=>{removeEventListener('message',reply);ui.show('Timed out',0)},60000)
+    function reply(e:MessageEvent){
+      if(e.source===tab && e.origin===origin && (e.data?.ready===id || e.data?.received===id || e.data?.failed===id || e.data?.id===id && e.data.type==='dala:added')){
+        if(e.data.ready===id){
+          return handler(e.data)
+        }
+        clearTimeout(timer)
         removeEventListener('message',reply)
-        handler(e.data)
+        if(e.data.failed || e.data.ok===false) ui.failed()
+        else ui.added(tab!==window && (script.storyPanel===null || e.data.opening),tab===window?null:tab)
       }
-    })
+    }
+    addEventListener('message',reply)
   }
   if(!asset && root.dataset.dala==='1'){
-    const fail=()=>alert('Dala could not add this page.')
-    const timer=setTimeout(fail,10000)
-    listen(window,location.origin,data=>{
-      clearTimeout(timer)
-      if(!data.ok) fail()
-    })
+    ui.sending(name)
+    listen(window,location.origin,()=>{})
     return postMessage({type:'dala:add',id},location.origin)
   }
-  const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement}
+  const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement|null; dalaToast?:ReturnType<typeof publisherToast>}
+  script.dalaToast=ui
   // Reserve the receiver before loading scripts or waiting on any network.
   // Keep the first popup for the queue if only one is allowed per gesture.
   const tabName=asset?'_blank':'dala'
@@ -60,46 +58,55 @@ function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, 
       const target=receiver.origin
       const ping=setInterval(()=>{if(!tab.closed) tab.postMessage({probe:id},target)},300)
       setTimeout(()=>clearInterval(ping),60000)
-      listen(tab,target,async ()=>{
-        clearInterval(ping)
-        const pdfUrl=pdf(document,location.href)
-        if(pdfUrl){
-          tab.postMessage({id,page:{url:pdfUrl,via:'bookmarklet',pdfUrl:true}},target)
-          return
-        }
-        if(location.hostname.endsWith('.wikipedia.org') && root.querySelector('.geo-inline')){
-          for(let i=0;i<20 && !root.querySelector('.wmamapbutton');i++) await new Promise(r=>setTimeout(r,150))
-        }
-        const clone=root.cloneNode(true) as Element
-        clone.querySelectorAll('input,textarea,script,iframe,[data-dala-open]').forEach(node=>node.remove())
-        // When external scripts are blocked the receiver cannot refetch even
-        // public same-origin pictures unless the publisher also allows CORS.
-        const images:Record<string,string>={}
-        const signal=AbortSignal.timeout(5000)
-        let left=12e6
-        for(const img of Array.from(clone.querySelectorAll('article img,main img')).slice(0,24)){
-          const src=(img as HTMLImageElement).src
-          if(!src.startsWith(location.origin+'/') || images[src] || signal.aborted) continue
-          try{
-            const r=await fetch(src,{signal,credentials:'omit',redirect:'error'})
-            if(!r.ok || !r.headers.get('content-type')?.startsWith('image/') || Number(r.headers.get('content-length'))>left) continue
-            const blob=await r.blob()
-            if((left-=blob.size)<0) break
-            const reader=new FileReader()
-            reader.readAsDataURL(blob)
-            await new Promise(resolve=>reader.onloadend=resolve)
-            if(reader.result) images[src]=String(reader.result)
-          }catch{}
-        }
-        const panel=script.storyPanel
-        tab.postMessage({id,openStory:panel?.isConnected && panel.dataset.dalaOpen,page:{url:location.href,html:clone.outerHTML,images}},target)
+      let sent=false
+      listen(tab,target,async data=>{
+        if(sent) return
+        sent=true
+        try {
+          clearInterval(ping)
+          const pdfUrl=pdf(document,location.href)
+          if(pdfUrl){
+            ui.sending(data.appName || name)
+            tab.postMessage({id,page:{url:pdfUrl,via:'bookmarklet',pdfUrl:true}},target)
+            return
+          }
+          if(location.hostname.endsWith('.wikipedia.org') && root.querySelector('.geo-inline')){
+            for(let i=0;i<20 && !root.querySelector('.wmamapbutton');i++) await new Promise(r=>setTimeout(r,150))
+          }
+          const clone=root.cloneNode(true) as Element
+          clone.querySelectorAll('input,textarea,script,iframe,[data-dala-open],[data-dala-toast]').forEach(node=>node.remove())
+          // When external scripts are blocked the receiver cannot refetch even
+          // public same-origin pictures unless the publisher also allows CORS.
+          const images:Record<string,string>={}
+          const signal=AbortSignal.timeout(5000)
+          let left=12e6
+          const urls=[...new Set(Array.from(clone.querySelectorAll<HTMLImageElement>('article img,main img'),i=>i.src).filter(s=>s.startsWith(location.origin+'/')))].slice(0,24)
+          for(const [i,src] of urls.entries()){
+            if(signal.aborted) break
+            ui.pictures(i+1,urls.length)
+            try{
+              const r=await fetch(src,{signal,credentials:'omit',redirect:'error'})
+              if(!r.ok || !r.headers.get('content-type')?.startsWith('image/') || Number(r.headers.get('content-length'))>left) continue
+              const blob=await r.blob()
+              if((left-=blob.size)<0) break
+              const reader=new FileReader()
+              reader.readAsDataURL(blob)
+              await new Promise(resolve=>reader.onloadend=resolve)
+              if(reader.result) images[src]=String(reader.result)
+            }catch{}
+          }
+          ui.sending(data.appName || name)
+          const panel=script.storyPanel
+          tab.postMessage({id,openStory:panel?.isConnected && panel.dataset.dalaOpen,page:{url:location.href,html:clone.outerHTML,images}},target)
+        }catch{ui.failed()}
       })
       tab.location.replace(receiver.href)
       return true
     }
     if(send()) return
+    ui.blocked()
     const button=document.createElement('button')
-    button.textContent=asset?'Add to epub-tools':'Add to Dala'
+    button.textContent='Add to '+name
     button.onclick=()=>{if(send(true)) button.remove()}
     document.body.prepend(button)
   }
@@ -114,7 +121,7 @@ function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, 
 
 export function bookmarklet(site:string, asset?:URL){
   const args=asset?[site,asset.href]:[new URL('.',site).href]
-  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+verificationPending.toString()+','+pdfDocumentUrl.toString()+','+[verificationAdvice,...args].map(arg=>JSON.stringify(arg)).join(',')+')'
+  const script='void ('+loadCapture.toString()+')('+publisherToast.toString()+','+storyTab.toString()+','+verificationPending.toString()+','+pdfDocumentUrl.toString()+','+[verificationAdvice,...args].map(arg=>JSON.stringify(arg)).join(',')+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
 }
@@ -124,6 +131,7 @@ export function receiveCapture(
   add:(page:Capture,fromOpener:boolean,story?:ReturnType<typeof forwardedStory>)=>void|Promise<void>,
   status:(message:string)=>void,
   reusable=false,
+  appName="Dala",
 ){
   let initialized=false
   let cancelled=false
@@ -139,7 +147,7 @@ export function receiveCapture(
     if(typeof e.data?.probe==='string'){
       if((initialized && !reusable) || (!initialized && e.data.probe!==id)) return
       pending={id:e.data.probe,source,origin:e.origin}
-      source.postMessage({ready:pending.id},e.origin)
+      source.postMessage({ready:pending.id,appName},e.origin)
       return
     }
     if(!e.data?.page) return
@@ -162,11 +170,14 @@ export function receiveCapture(
       const story=fromOpener && typeof e.data.openStory==="string"
         ? forwardedStory(capture,e.data.openStory,()=>cancelled) : undefined
       await add(capture,fromOpener,story)
-      source.postMessage({received:e.data.id},e.origin)
-    } catch(e){status(String(e))}
+      source.postMessage({received:e.data.id,opening:story?.opening},e.origin)
+    } catch(error){
+      source.postMessage({failed:e.data.id},e.origin)
+      status(String(error))
+    }
   }
   addEventListener('message',incoming)
-  if (opener) opener.postMessage({ready:id},'*')
+  if (opener) opener.postMessage({ready:id,appName},'*')
   else status(reusable
     ? 'This site blocked the bookmark. In the article tab, choose Save page for Dala. Then choose Open file under My books and select the .dala file.'
     : 'This site blocked the bookmark. Use the Dala extension to save the page.')
@@ -183,6 +194,7 @@ function forwardedStory(page:Capture, requested:string, cancelled:()=>boolean) {
   const target=new URL(requested)
   if (target.origin===source.origin || target.protocol!=="https:") return
   return {
+    opening:false,
     hostname:target.hostname,
     open(){
       if(cancelled()) return window.close()
@@ -260,6 +272,7 @@ export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>v
       acknowledge(count,capture.missing)
     }
     const follow=forwarded && story
+    if(follow) follow.opening=true
     if(follow) status('Added ✓ · Tap the bookmarklet on '+follow.hostname+' to add the article.')
     if(persisted() || forwarded) closeTimer=window.setTimeout(()=>follow ? follow.open() : window.close(),follow ? 2000 : 1000)
   },status,true)

@@ -28,6 +28,7 @@ export function afterForward(choice?: "close" | "keep"): "close" | "keep" {
 export function receive(
   onPage:(page:Capture)=>void|Promise<void>,
   onError?:(error:Error)=>void,
+  {appName="epub-tools"}:{appName?:string}={},
 ):()=>void {
   if(typeof window==='undefined') return ()=>{}
   const id=new URLSearchParams(window.location.search).getAll('__dala_receive').at(-1)
@@ -89,6 +90,7 @@ export function receive(
       // A matching URL alone is insufficient. Only the opening publisher's
       // handoff can close a receiver, after a different tab accepted it.
       if (fromOpener && afterForward()==="close") {
+        if (story) story.opening=true
         if (story) notice.append(" · Tap the bookmarklet on "+story.hostname+" to add the article.")
         closing=window.setTimeout(()=>{
           if (ownsQueue || afterForward()!=="close") return
@@ -100,7 +102,7 @@ export function receive(
       await onPage(page)
       ownsQueue = true
     }
-  },fail,true)
+  },fail,true,appName)
   return () => { clearTimeout(closing); if (stop) stop(); channel?.close() }
 }
 

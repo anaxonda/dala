@@ -1,3 +1,4 @@
+import { publisherToast } from "./publisher-toast.ts"
 import { storyTab } from "./story-tab.ts"
 import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts'
 import { prepareMedia } from './media.ts'
@@ -9,17 +10,20 @@ import type { Capture } from './types.ts'
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
   const shell=script.dataset.dalaTarget
-  const loader=script as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement}
+  const loader=script as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement|null; dalaToast?:ReturnType<typeof publisherToast>}
   if (!("dalaTab" in loader)) {
     // Older loaders did not reserve the receiver. Try before the first await.
     try { loader.dalaTab=window.open('',shell?'_blank':'dala') } catch { loader.dalaTab=null }
     try { loader.storyPanel=storyTab(loader.dalaTab) } catch { /* Capture the thread regardless. */ }
   }
   const target=new URL(shell || 'index.html',script.src)
-  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell),loader.dalaTab,loader.storyPanel)
+  if(/^https?:$/.test(target.protocol)){
+    const ui=loader.dalaToast ?? publisherToast(target.href)
+    void capture(target,Boolean(shell),ui,loader.dalaTab,loader.storyPanel).catch(()=>ui.failed())
+  }
 }
 
-async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTMLElement) {
+async function capture(target:URL,shell:boolean,ui:ReturnType<typeof publisherToast>,receiver?:Window|null,panel?:HTMLElement|null) {
   const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
   if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
   else target.searchParams.set('receive',id)
@@ -46,7 +50,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
   }
   await settlePage(rememberPosts).catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
   const clone=root.cloneNode(true) as HTMLElement
-  clone.querySelector("[data-dala-open]")?.remove()
+  clone.querySelectorAll("[data-dala-open],[data-dala-toast]").forEach(node=>node.remove())
   if(posts.size>clone.querySelectorAll('.topic-post .cooked').length){
     for(const row of clone.querySelectorAll('.topic-post')) row.remove()
     for(const number of [...posts.keys()].sort((a,b)=>a-b)) clone.querySelector('body')?.append(posts.get(number)!)
@@ -112,9 +116,11 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     }catch{break}
   }
 
+  let count=0, total=0
   async function gather(urls:Iterable<string>) {
     const byOrigin=new Map<string,string[]>()
     for(const src of urls){
+      total++
       const origin=new URL(src).origin
       const list=byOrigin.get(origin) ?? []
       list.push(src)
@@ -122,6 +128,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     }
     await Promise.all(Array.from(byOrigin.values(),async list=>{
       for(const src of list){
+        ui.pictures(++count,total)
         try{
           const blob=await (await load(src)).blob()
           if(!blob.type.startsWith('image/')) throw Error()
@@ -162,6 +169,8 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
   handoff()
 
   function send(targetTab:Window) {
+    const name=shell?'epub-tools':'Dala'
+    ui.sending(name)
     let sent=false
     let navigation:number|undefined
     function saveCapture() {
@@ -188,14 +197,22 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     function reply(e:MessageEvent) {
       if(e.source!==targetTab || e.origin!==target.origin) return
       if(e.data?.ready===id && !sent){
+        ui.sending(e.data.appName || name)
         sent=true
         clearTimeout(navigation)
         targetTab.postMessage({page,id,openStory:panel?.isConnected && panel.dataset.dalaOpen},target.origin)
-      }else if(e.data?.received===id) done()
+      }else if(e.data?.received===id){
+        done()
+        ui.added(panel===null || e.data.opening,targetTab)
+      }else if(e.data?.failed===id){
+        done()
+        ui.failed()
+      }
     }
     function ping() {
       if(targetTab.closed){
         done()
+        ui.failed()
         // COOP can sever the window proxy even while the receiver stays open.
         if(!shell) saveCapture()
       }else if(!sent) targetTab.postMessage({probe:id},target.origin)
@@ -203,7 +220,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     const navigate=()=>{targetTab.location.href=target.href}
     window.addEventListener('message',reply)
     const probe=setInterval(ping,200)
-    const timeout=setTimeout(done,60000)
+    const timeout=setTimeout(()=>{done();ui.show('Timed out',0)},60000)
     try{
       if(targetTab.location.href==='about:blank') return navigate()
     }catch{}
@@ -219,6 +236,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
   function handoff(){
     if(tab && !tab.closed) send(tab)
     else {
+      ui.blocked()
       const button=document.createElement('button')
       const label=shell?'Add to epub-tools':'Add to Dala'
       button.textContent=label

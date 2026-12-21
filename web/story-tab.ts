@@ -24,7 +24,7 @@ export function storyTab(receiver?:Window|null) {
     } catch { return null }
   }
   document.querySelector('[data-dala-open]')?.remove()
-  if(launch()) return
+  if(launch()) return null
   const panel=document.createElement('div')
   panel.dataset.dalaOpen=url.href
   panel.setAttribute('role','region')
