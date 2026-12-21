@@ -1,3 +1,11 @@
+## 2026-12-21 · Logout checkpoint · browser-engine WIP 387d92b
+
+**Unpublished.** The publisher toast is finished locally on top of 7a9d9cb. Both checkpoint commits skip CI. Live pin remains `42a50d3cbcdfcd49900f2aee2c7867b793058d17`. No merge, GUI, ChatGPT app or live Google translation. Preserve parity-out. Check /home before resuming and stop below 2 GiB (24 GiB free at logout). No running tests to resume.
+
+The extension acknowledgement timeout is back to 10 seconds and tabs retain 60 seconds. Open list passed real clicks with a visible publisher, live receiver and closed receiver in headless Chromium and Firefox. Documented the optional receive argument and bookmark size (9,013 bytes in the CSP fixture). Build, TypeScript, bookmarklet-csp.mjs chromium firefox, bridge-test.mjs, toast.test.mjs, capture-settle.test.mjs, pdf-bookmarklet.test.mjs, mobile-handoff-test.mjs and story-tab-test.mjs passed. All 486 Python tests passed.
+
+**Resume at step 3 below.** No PDF edits yet. Inspection confirmed both legacy modules still need a guarded Promise.withResolvers fallback. Prepend it to both emitted modules. Strip APIs in the page before import and prepend the same test deletions to the routed worker response. Verify text and a real same-origin worker. Compare both extension app/lib PDF assets to site/lib. Follow step 4 to publish both changes together. Rebuild after committing because dala.js embeds HEAD. Record the deployed commit and all six verified live hashes here and in the reply.
+
 ## 2026-12-21 · Reboot checkpoint · WIP on browser-engine
 
 **Unpublished.** The WIP commit skips CI to prevent the push from deploying unfinished code. The last live library pin is still `42a50d3cbcdfcd49900f2aee2c7867b793058d17`. Do not merge. No active tests or deployment to resume. Check free space on /home before restarting (stop at 2 GiB), recreate /tmp/dala-browser-scratch as needed and use only headless browsers. Preserve parity-out. No live Google translation calls.
