@@ -1,5 +1,6 @@
 import { extractGeneric } from "./generic.ts"
-import { articleTitle, commentsHtml, meta, plainText } from "./shared.ts"
+import { publisherBody } from "./publisher.ts"
+import { articleTitle, commentsHtml, meta, parseHtml, plainText } from "./shared.ts"
 import type { Comment, Extracted } from "./shared.ts"
 
 const commentList = "ol.comment-list, ul.comment-list, .commentlist"
@@ -45,7 +46,8 @@ export function extractWordPress(document: Document, url: string): Extracted {
     }
   }
 
-  const article = body.cloneNode(true) as Element
+  const publisher = publisherBody(document, url)
+  const article = publisher ? parseHtml(publisher).body : body.cloneNode(true) as Element
   const cleanup = [
     "#nav-above", "#nav-below", ".nav-previous", ".nav-next", ".nav-links", ".navigation",
     ".post-navigation", ".posts-navigation", ".comment-navigation", ".sharedaddy", ".sd-sharing-enabled",

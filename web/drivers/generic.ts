@@ -1,9 +1,11 @@
+import { publisherBody } from "./publisher.ts"
 import { takeContributors, restoreContributors } from "./contributor.ts"
 import { wikipediaBody } from "./wikipedia.ts"
+import { newYorkerHasGate, storyBody, storySummary } from "./story.ts"
 import { Readability } from "@mozilla/readability"
 import { prepareMedia } from "../media.ts"
 import { sanitizeHtml } from "../worker-sanitize.ts"
-import { escapeHtml, articleTitle, meta, parseHtml, plainText, webUrl } from "./shared.ts"
+import { escapeHtml, articleTitle, hostMatches, meta, parseHtml, plainText, webUrl } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
 
 const widgets = [
@@ -150,8 +152,11 @@ export function extractGeneric(document: Document, url: string): Extracted {
   const sourceTitle = articleTitle(doc)
   const bylineLinks = Array.from(doc.querySelectorAll("article a[rel~='author']")).map(plainText).filter(Boolean)
   const author = [...new Set(bylineLinks)].join(", ") || meta(doc, "author") || meta(doc, "article:author")
+  const publisher = publisherBody(doc, url)
+  if (publisher) return { title: sourceTitle || url, author, html: sanitizeArticle(publisher, url) }
   resolveMediaAndLinks(doc, url)
   const contributors = takeContributors(doc, url)
+  const newYorkerGated = hostMatches(new URL(url).hostname, "newyorker.com") && newYorkerHasGate(doc)
   cleanPage(doc)
   // Readability uses document.baseURI to resolve links. Ignore captured base tags.
   for (const element of doc.querySelectorAll("base")) element.remove()
@@ -161,22 +166,12 @@ export function extractGeneric(document: Document, url: string): Extracted {
 
   const fallback = doc.querySelector("article, main, [role='main']") ?? doc.body
   const cover = editorialCover(doc, url)
-  // Multi-column stories can split the body into separate sibling blocks.
-  // Readability sometimes selects only the final column.
+  const selected = storyBody(doc, url, newYorkerGated)
+  // Readability sometimes drops text or figures from split story layouts.
   const story = doc.querySelector("article")
-  const standfirst = story?.querySelector("[data-gu-name='standfirst']")
-  const parts = Array.from(story?.querySelectorAll(".post-content") ?? [])
-    .filter(part => !part.parentElement?.closest(".post-content") && part.closest("article") === story)
-  if (story && parts.length > 1 && parts.every(part => part.querySelector("p"))) {
-    const lead = Array.from(story.querySelectorAll(":scope > header p, :scope > header img.intro-image"))
-      .filter(node => !node.closest(".byline, .author, .post-meta") && !node.parentElement?.closest("p"))
-      .map(node => node.outerHTML)
-    const kicker = story.querySelector(":scope > header .upper-deck__text")
-    if (kicker) lead.unshift(`<p>${kicker.innerHTML}</p>`)
-    return {
-      title: sourceTitle || url, author,
-      html: sanitizeArticle([...lead, ...parts.map(part => part.innerHTML)].join("\n"), url, cover, standfirst, contributors),
-    }
+  const standfirst = selected?.summary || story?.querySelector("[data-gu-name='standfirst']") || storySummary(doc, url)
+  if (selected) {
+    return { title: sourceTitle || url, author, html: sanitizeArticle(selected.html, url, cover, standfirst, contributors) }
   }
   // Some headers place the date and byline on either side of the title.
   // Preserve these facts together without copying the share/navigation menus.
