@@ -79,6 +79,17 @@ import {prepareMedia} from "../media.ts";
             const comments = document.createTreeWalker(clone, NodeFilter.SHOW_COMMENT);
             while (comments.nextNode()) comments.currentNode.nodeValue = "";
             html = clone.outerHTML;
+            // A long Wikipedia article can exceed the handoff budget even
+            // without scripts. Drop editor state before giving up the rendered
+            // map links, media players and other reader-facing additions.
+            if (html.length > maxHtmlLength && location.hostname.endsWith(".wikipedia.org")
+                && clone.querySelector("#mw-content-text .mw-parser-output")) {
+                for (const node of clone.querySelectorAll("[data-mw], [data-parsoid], [about], [typeof]")) {
+                    for (const key of ["data-mw", "data-parsoid", "about", "typeof"]) node.removeAttribute(key);
+                }
+                for (const node of clone.querySelectorAll(".mw-editsection, #mw-navigation, #mw-panel, #footer")) node.remove();
+                html = clone.outerHTML;
+            }
             if (html.length > maxHtmlLength && clone.querySelector("article.newsletter-post .dt-post-body")) {
                 // Substack's rendered discussion can exceed the storage budget by itself.
                 // The driver fetches comments separately, so retain the rendered article and its footer.

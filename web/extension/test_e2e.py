@@ -203,6 +203,28 @@ def chromium_test(url, scratch):
             app.close()
             large_page.close()
 
+            wiki_url = "https://en.wikipedia.org/wiki/Fixture"
+            wiki = context.new_page()
+            wiki.route(wiki_url, lambda route: route.fulfill(
+                body='<main id="mw-content-text"><article class="mw-parser-output" data-mw="'
+                     + 'x' * 1_500_000 + '"><p>Article text</p><span class="geo-inline">'
+                     '<a href="#coords">Coordinates</a></span></article></main>',
+                content_type="text/html",
+            ))
+            wiki.goto(wiki_url)
+            wiki.evaluate("""() => { setTimeout(() => {
+                const image = document.createElement('img');
+                image.className = 'wmamapbutton';
+                document.querySelector('.geo-inline').prepend(image);
+            }, 300) }""")
+            captured = worker.evaluate("""async url => {
+                const [tab] = await chrome.tabs.query({url});
+                return (await chrome.tabs.sendMessage(tab.id, {action: 'dala-capture'})).html;
+            }""", wiki_url)
+            assert captured and "wmamapbutton" in captured and "Article text" in captured
+            assert 'data-mw=' not in captured
+            wiki.close()
+
             save_sites([])
             article.wait_for_function("!document.documentElement.hasAttribute('data-dala-extension')")
             check_chromium_bridge(article)
