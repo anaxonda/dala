@@ -1,3 +1,13 @@
+## 2026-12-21 UTC · Public relay
+
+Worker `6c12b70`, Pages and library `1719dd647ddbf40f19e47db5b7e1ecd213bd7396`. [Operations and test limits](relay.md) · [Bundle contract](bundle-api.md#public-url-relay). Pass one `dala.relay({url,turnstileSiteKey})` fetcher to both capture and makeEpub. The endpoint is `https://dala-page-relay.edibilia.workers.dev` and the public key is `0x4AAAAAAG6ASs5Z4FZo_YJb`. Only the authorized Worker, managed widget, rate binding and one SQLite Durable Object were provisioned. Production is enabled. The headless 21-link batch could not complete real Turnstile verification. Eight rows were ready directly, 13 needed capture. Can the owner verify a blocked article and its pictures in a normal browser? No GUI was opened here.
+
+| Live file | SHA-256 |
+| --- | --- |
+| dala.js | `917607638d1cf5f4bd7287bac91bef7b7d36af4101f10716e36846f24b10ce5e` |
+| capture.js | `70474dc5b547ccb8cdf8dbdb8cf5378dde3bfaab18a85e51585a00b04fa53704` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
 ## 2026-12-21 UTC · Temporary page relay removed
 
 [Report](relay-test.md) · [Local finished books and diffs](../parity-out/page-relay/index.html) · [Test code](../experiments/page-relay/). Both paths downloaded 21 books. Paste retained 98.47% median words and matched 128/146 real pictures. Automatic grades were 11 same, 0 better and 10 worse. Only the Julia thread needed Wayback. The owner's HN article and comments survived, but its three image URLs returned HTML.
