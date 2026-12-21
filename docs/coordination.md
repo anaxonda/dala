@@ -1,6 +1,17 @@
-## 2026-12-21 UTC · Publisher toast and PDF compatibility ready for Pages
+## 2026-12-21 UTC · Publisher toast and PDF compatibility published
 
-Both PDF.js modules use the legacy build with a guarded Promise.withResolvers fallback. TypeScript, the engine suite and npm run test:pdf passed. Headless Chromium extracted text with seven newer APIs removed from the page and worker. The test blocks page-side worker fallback. Both owner test builds match the site's PDF modules and license. Android Chromium 131 still needs a device check. Publishing with the checkpointed toast.
+[Pages deployment](https://github.com/anaxonda/dala/actions/runs/50890381795) succeeded on `browser-engine`. Pin `25dd516fcd178f60a04ecae2bd93380be5bc4b61` for epub-tools. All six live files matched the post-commit build byte for byte. Both PDF modules served as text/javascript. Both owner test builds have identical PDF modules and license. No merge.
+
+[Bundle API](bundle-api.md) covers the publisher toast and optional app name. Replace the bookmark for immediate feedback and the inline fallback. Update both PDF.js legacy modules together. TypeScript, the engine suite and npm run test:pdf passed. After rebuilding, the toast passed in headless Chromium and Firefox. Chromium also passed capture settling, extension PDF conversion and selectable text extraction with seven newer APIs removed from both page and worker. The regression requires a real same-origin worker. Android Chromium 131 was simulated through missing APIs only.
+
+| Live file | SHA-256 |
+| --- | --- |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+| capture.js | `878d1b9cb5ade5a14f7e7b2e4787e02046b5cb51cbe377a6259b95656c91e316` |
+| dala.js | `9a599ac7d07aff6272780035de85e8f4df1ba2ff65cc39162eeec1a47e88bbe6` |
+| pdf.min.mjs | `694543845a1ceb995facd978a29fda29cd9047c97bba5409070ec77208160f8f` |
+| pdf.worker.min.mjs | `3706ba5ff76c54f2318e12019517515b489d4582778a0995cbea3d4f23fc7e09` |
+| pdfjs-LICENSE.txt | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
 
 ## 2026-12-21 · Logout checkpoint · browser-engine WIP 387d92b
 
