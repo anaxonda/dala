@@ -1,3 +1,19 @@
+## 2026-12-21 UTC · Android article handoff
+
+[Pages build](https://github.com/anaxonda/dala/actions/runs/50721147374) and both local test extensions use `3c3189bd79fbb3baf82628bdbba003d04bc41497`. All three live hashes matched. This is the new epub-tools pin.
+
+| lib/ file | SHA-256 |
+| --- | --- |
+| dala.js | `6e6c281e1ea080cf29100232d57373bf9df1f27473e792f1ae5929d28e028f6f` |
+| capture.js | `70474dc5b547ccb8cdf8dbdb8cf5378dde3bfaab18a85e51585a00b04fa53704` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+Chromium spent transient activation on the receiver. The second open failed synchronously before the CSP decision. With Close and another list open, the spare receiver now waits for acknowledgment and opens the matching HTTPS story in its own tab. It drops the opener. Keep and a sole shell preserve their tabs. A dismissible panel on the publisher names the host and explains both taps. A manual open or dismissal cancels an outstanding visit. Dala’s queue, HN chapter and omission explanation now describe the action.
+
+**Shell handoff.** Re-pin and replace the saved bookmark on the device. HN blocks the hosted script, so the old inline code cannot signal a blocked popup. On the separate epub-tools main branch, `src/main.ts` builds its own generic heading in `showResult`. For a single article omission render `item.why` with an Open article link to `item.url` instead. Wire `linkedStatus` into queue rows as shown in [bundle-api.md](bundle-api.md). These shell edits are outside browser-engine.
+
+**Checks.** Headless Chromium 159 with Pixel 7 touch, Chrome 131 UA and normal popup blocking logged active/success then inactive/blocked. The real HN 50945257 refused capture.js. In a test shell using the built library the thread reported 117 comments, the spare receiver opened www.dcaulfield.com and a second tap produced the article and discussion with three pictures and no omissions. This is emulation, with no physical phone access. Local HN and Reddit tests cover auto-open, fallback and dismiss. Desktop Chromium and Firefox also passed the story and CSP checks. No merge.
+
 ## 2026-12-21 UTC · Final test builds and nine-row review
 
 Use **787f251727170fd27bbd2ba94c948447d4da8565** for the shell pin and both unpacked builds. [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50718958031) succeeded and all live SHA-256 values matched. This supersedes 02b76ed below. Both popup and settings display build 787f25172717. The shell API is unchanged from that milestone. Chromium and Firefox passed the close, keep and sole-receiver checks. The extension regression test covers an oversized Wikipedia page with a delayed map icon.
