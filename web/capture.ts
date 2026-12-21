@@ -1,3 +1,4 @@
+import { storyTab } from "./story-tab.ts"
 import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts'
 import { prepareMedia } from './media.ts'
 import { settlePage } from './capture-settle.ts'
@@ -5,11 +6,15 @@ import { settlePage } from './capture-settle.ts'
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
   const shell=script.dataset.dalaTarget
+  const loader=script as HTMLScriptElement & {dalaTab?:Window|null}
+  if (!("dalaTab" in loader)) {
+    try { loader.dalaTab=storyTab() } catch { /* Older bookmark. */ }
+  }
   const target=new URL(shell || 'index.html',script.src)
-  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell))
+  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell),loader.dalaTab)
 }
 
-async function capture(target:URL,shell:boolean) {
+async function capture(target:URL,shell:boolean,receiver?:Window|null) {
   const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
   if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
   else target.searchParams.set('receive',id)
@@ -30,11 +35,12 @@ async function capture(target:URL,shell:boolean) {
   await settlePage(rememberPosts).catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
   const root=document.documentElement
   const clone=root.cloneNode(true) as HTMLElement
+  clone.querySelector("[data-dala-open]")?.remove()
   if(posts.size>clone.querySelectorAll('.topic-post .cooked').length){
     for(const row of clone.querySelectorAll('.topic-post')) row.remove()
     for(const number of [...posts.keys()].sort((a,b)=>a-b)) clone.querySelector('body')?.append(posts.get(number)!)
   }
-  let tab=touch?null:window.open('',windowName)
+  let tab=receiver && !receiver.closed ? receiver : touch?null:window.open('',windowName)
   const responses:Record<string,string>={}, images:Record<string,string>={}
   const sources=new Map<string,string>()
   function prepare(root:HTMLElement, url:string, liveRoot?:HTMLElement) {

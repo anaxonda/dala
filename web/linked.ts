@@ -30,9 +30,18 @@ function aliases(page: Capture) {
     .map(raw => webUrl(raw, base)?.href)
 }
 
-export function hnTarget(page: Capture) {
+export function storyTarget(page: Capture) {
   const url = new URL(page.url)
-  if (url.hostname !== "news.ycombinator.com" || !thread(page)) return
+  if (!thread(page)) return
+  if (isRedditHost(url.hostname)) {
+    const post = page.html && parseHtml(page.html).querySelector("shreddit-post,.sitetable > .thing.link")
+    if (!post || post.querySelector('[slot="text-body"], .usertext-body .md')) return
+    const target = webUrl(post.getAttribute("content-href") || post.getAttribute("data-url") ||
+      post.querySelector("a.title")?.getAttribute("href"),page.url)
+    if (target && !isRedditHost(target.hostname) && !/(^|\.)redd\.it$/.test(target.hostname) &&
+      !/\.(png|jpe?g|gif|webp|mp4)$/i.test(target.pathname)) return target.href
+    return
+  }
   const id = url.searchParams.get("id")
   const story = parseJson<{url?:string}>(page.responses?.["https://hn.algolia.com/api/v1/items/"+id])
     ?? parseJson<{url?:string}>(page.responses?.["https://hacker-news.firebaseio.com/v0/item/"+id+".json"])
@@ -83,8 +92,10 @@ export function linkedQueue<T extends Capture>(pages: T[]) {
 }
 
 export function linkedStatus(page: Capture, captures: Capture[]) {
-  const url = hnTarget(page)
+  if (page.via === "extension") return
+  const url = storyTarget(page)
   if (!url) return
   const ready = !!linkedQueue(captures).find(url)
-  return {url, ready, label: ready ? "Article ✓" : "Article missing: open it and tap the bookmarklet"}
+  return {url, ready, label: ready ? "Article ✓" : "Article missing: Open it",
+    hint: ready ? undefined : "Tap the bookmarklet here to add this article"}
 }

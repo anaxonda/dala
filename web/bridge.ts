@@ -49,7 +49,8 @@ export function receive(
         if (error) reject(Error(error))
         else resolve(ok)
       }
-      let timer = setTimeout(()=>finish(false),500)
+      // A background queue can take a full timer tick to answer after a tab switch.
+      let timer = setTimeout(()=>finish(false),1800)
       function reply({data}:MessageEvent) {
         if (data?.to !== tab) return
         if (data.offer && !sent) {

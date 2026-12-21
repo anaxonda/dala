@@ -77,7 +77,7 @@ From a clean Git checkout run `cd web && npm ci && npm run check && npm run test
 
 Keep the complete Capture from each callback. Pass both the HN or Reddit thread and the separately captured article to `makeEpub` in either order. A successfully extracted match supplies the article HTML, saved responses and pictures. Its chapter precedes the discussion. Unrelated captures retain their own chapters in queue order. Without the article, an inaccessible HN link still produces an article notice and an omission alongside the comments.
 
-For HN queue rows, call `linkedStatus(threadCapture, captures)` after every add or removal. It returns `undefined` for a page without an external HN story. Otherwise it returns `{url, ready, label}`. Display the label as a link to the article when missing. A check means the queue has a matching capture. It does not make a network request.
+For HN and Reddit queue rows, call `linkedStatus(threadCapture, captures)` after every add or removal. It returns `undefined` for extension captures and pages without an external story. Otherwise it returns `{url, ready, label, hint?}`. Display the label as a link to the article when missing. A check means the queue has a matching capture. It does not make a network request.
 
 ```js
 const status = dala.linkedStatus(row.capture, rows.flatMap(r => r.capture ? [r.capture] : []))
@@ -90,9 +90,16 @@ if (status) {
     note.rel = 'noopener noreferrer'
   }
   detail.append(' · ', note)
+  if (status.hint) detail.append(' · ', status.hint)
 }
 ```
 
 Matching ignores HTTP versus HTTPS, fragments, trailing slashes and common tracking parameters. It preserves article IDs and checks canonical and Open Graph URLs. A paste capture can record the response destination in `finalUrl`. The normal article fetch can also reveal a redirect during export. Unobservable redirects with no shared URL cannot be inferred offline.
 
 Register `receive()` on the ordinary queue page as well as on incoming bookmarklet launches. When BroadcastChannel is available, a temporary receiver offers the capture to an existing tab on the same origin and path. After the chosen callback resolves, the receiver acknowledges the publisher and closes. If no tab answers, the new tab keeps the queue. Call the returned cleanup function on teardown.
+
+### Bookmarklet article tab
+
+A newly installed bookmarklet reserves the receiver, then tries to open the external story on the original tap. This uses the external HTTP(S) link on an HN item or Reddit link post as the signal, since the browser cannot wait for a cross-origin fetch and keep that tap active. A readable cross-site story may also open. If the second popup is blocked the thread shows an “Article missing: Open it” button. The destination has no opener. The shell displays “Tap the bookmarklet here to add this article” via the hint above. Capturing the article replaces that prompt with “Article ✓”. No extension download opens an extra tab.
+
+Older bookmarks load the new capture script where permitted. Replace the saved bookmark for tap-time opening on pages like HN that block external scripts. Regression checks use `node story-tab-test.mjs`, `node bridge-test.mjs` and `node library-test.mjs` from web/ after building. The tests intercept publisher requests locally.

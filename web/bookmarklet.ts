@@ -1,8 +1,9 @@
+import { storyTab } from "./story-tab.ts"
 import type { Capture } from './types.ts'
 
 // This function is serialized as the installed bookmark. Keep its handoff
 // compatible with future capture.js releases and the existing extension bridge.
-function loadCapture(site:string, asset?:string) {
+function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
   const root=document.documentElement
   const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
   function listen(tab:Window, origin:string, handler:(data:{ok?:boolean})=>void) {
@@ -22,18 +23,21 @@ function loadCapture(site:string, asset?:string) {
     })
     return postMessage({type:'dala:add',id},location.origin)
   }
-  const script=document.createElement('script')
+  const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null}
+  try { script.dalaTab=offer() } catch { /* Still transfer the thread. */ }
   function fallback() {
     function send() {
       const receiver=new URL(asset?site:site+'index.html')
       if(asset) receiver.search+=(receiver.search?'&':'?')+'__dala_receive='+id
       else receiver.searchParams.set('receive',id)
-      const tab=open(receiver.href)
+      const held=script.dalaTab
+      const tab=held && !held.closed ? held : open(receiver.href)
+      if(tab && tab===held) tab.location.replace(receiver.href)
       if(!tab) return
       const target=receiver.origin
       listen(tab,target,async ()=>{
         const clone=root.cloneNode(true) as Element
-        clone.querySelectorAll('input,textarea,script,iframe').forEach(node=>node.remove())
+        clone.querySelectorAll('input,textarea,script,iframe,[data-dala-open]').forEach(node=>node.remove())
         // When external scripts are blocked the receiver cannot refetch even
         // public same-origin pictures unless the publisher also allows CORS.
         const images:Record<string,string>={}
@@ -74,7 +78,7 @@ function loadCapture(site:string, asset?:string) {
 
 export function bookmarklet(site:string, asset?:URL){
   const args=asset?[site,asset.href]:[new URL('.',site).href]
-  const script='void ('+loadCapture.toString()+')('+args.map(arg=>JSON.stringify(arg)).join(',')+')'
+  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+args.map(arg=>JSON.stringify(arg)).join(',')+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
 }

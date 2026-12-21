@@ -1,4 +1,4 @@
-import { linkedQueue, hnTarget } from "./linked.ts"
+import { linkedQueue, storyTarget } from "./linked.ts"
 import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import type { ExtensionJob } from './extension-options.ts'
 import JSZip from 'jszip'
@@ -107,7 +107,7 @@ function render() {
       row.append(warning)
     }
     const missingUrl=page.missingLinkedArticle ?? page.article?.missingLinkedArticle ??
-      (!page.article && !extension ? hnTarget(page) : undefined)
+      (!page.article && !extension ? storyTarget(page) : undefined)
     if(missingUrl && /^https?:\/\//i.test(missingUrl)){
       const warning=document.createElement('small')
       if(links.find(missingUrl)){
@@ -119,8 +119,9 @@ function render() {
       articleLink.href=missingUrl
       articleLink.target='_blank'
       articleLink.rel='noopener noreferrer'
-      articleLink.textContent='open it'
-      warning.append('Article missing: ',articleLink,extension?' and add it from the extension':' and tap the bookmarklet')
+      articleLink.textContent='Open it'
+      warning.append('Article missing: ',articleLink)
+      if (!extension) warning.append(' · Tap the bookmarklet here to add this article')
       row.append(warning)
     }
     return row
