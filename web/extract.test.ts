@@ -434,3 +434,13 @@ test("Wikipedia fundraising dialogs stay out of the article and translation", as
   assert.match(article.html, /geographic term/)
   assert.doesNotMatch(article.html, /donat|fundraiser|Thank you/)
 })
+
+test("distinguishes a verification interstitial from an empty story and retries only in the extension", async () => {
+  const url = "https://www.smithsonianmag.com/article/"
+  const html = "<title>Just a moment...</title><main>Performing security verification</main>"
+  const fetcher = async () => new Response("<title>Museum</title><article><p>Portable writing desks in the collection.</p></article>")
+  const article = await extract({url, html, via:"extension"}, fetcher)
+  assert.match(article.html, /writing desks/)
+  await assert.rejects(extract({url,html,via:"bookmarklet"},fetcher), /checking your browser/)
+  await assert.rejects(extract({url,html,via:"extension"},async()=>new Response(html,{status:403})), /checking your browser/)
+})

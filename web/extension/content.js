@@ -45,6 +45,10 @@ import {prepareMedia} from "../media.ts";
         // The Substack footer hydrates after the article. A quick toolbar
         // click can otherwise lose all its portraits and counts.
         const url = location.href;
+        for (let i = 0; i < 12 && /^just a moment\b/i.test(document.title.trim()); i++) {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            if (location.href !== url) throw new Error("Page changed during capture");
+        }
         if (document.querySelector("article.newsletter-post .dt-post-body")) {
             for (let attempt = 0; attempt < 25; attempt++) {
                 if (document.querySelector("article.newsletter-post .post-facepile-container img")) break;

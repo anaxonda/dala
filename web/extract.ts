@@ -52,10 +52,10 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
     if (article.html) return article
   }
   const article = await extractSource(capture, fetcher, linked, options)
-  if (!article.html) throw new Error("No readable content found on this page.")
   if (/^(?:attention required!.*cloudflare|sorry, you have been blocked|just a moment|access denied|verify (?:you are|that you are) human)/i.test(article.title)) {
     throw new Error("The site blocked access. Open the article and add it after it loads.")
   }
+  if (!article.html) throw new Error("No readable content found on this page.")
   return article
 }
 
@@ -66,6 +66,17 @@ async function extractSource(
   const source = new URL(capture.url)
   const savedHtml = capture.html ?? capture.responses?.[source.href]
   let document = savedHtml ? parseHtml(savedHtml) : undefined
+  if (document && /^just a moment\b/i.test(document.title.trim()) && !document.querySelector("article p")) {
+    // The tab can still show the verification screen after a normal reload succeeds.
+    // Only the extension can fetch on the user's selected cookie policy here.
+    if (capture.via === "extension" && fetcher) {
+      const fresh = await readResponse({url:source.href}, source.href, fetcher)
+      if (fresh) document = parseHtml(fresh)
+    }
+    if (/^just a moment\b/i.test(document.title.trim())) {
+      throw Error("This site is checking your browser. Wait until the article appears, then add it again.")
+    }
+  }
   let article: Extracted | undefined
   const hn = source.hostname === "news.ycombinator.com" && source.pathname.replace(/\/$/, "") === "/item"
   const reddit = isRedditHost(source.hostname)
