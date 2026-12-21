@@ -9,6 +9,7 @@ test('rejects local, non-default ports, credentials, and all literal addresses',
     assert.throws(()=>target(s))
   }
   for(const ip of ['0.0.0.0','169.254.0.1','192.168.1.1','172.31.1.1','100.64.1.1','10.0.0.1','fc00::2','fe80::1','::1','::ffff:127.0.0.1','2001:db8::1'])assert.equal(publicIP(ip),false)
+  assert.ok(publicIP('192.0.66.2') && !publicIP('192.0.0.1') && !publicIP('192.0.2.1'))
   assert.ok(publicIP('2606:4700:4700::1111') && publicIP('8.8.8.8'))
   assert.equal(target('https://example.org:443/#test').href,'https://example.org/')
 })
