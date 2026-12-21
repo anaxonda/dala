@@ -95,7 +95,7 @@ def check_chromium_bridge(page, version=None):
 
 class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        page = b'{"pdf_available": true}' if self.path == "/ping" else PAGE
+        page = b'{"status": "ok", "pdf_available": true}' if self.path == "/ping" else PAGE
         if self.path.endswith("?large=1"):
             page = PAGE.replace(b"</head>", b"<script>/*" + b"x" * 1_500_000 + b"*/</script></head>")
             page = page.replace(CAPTURED_TEXT.encode(), CAPTURED_LARGE_TEXT.encode())
