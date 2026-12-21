@@ -1,5 +1,6 @@
 // Public relay. No cookies, request logging or test credentials.
 const origin = 'https://anaxonda.github.io'
+const dailyLimit = 20000
 const agent = 'ArticleReader/1.0'
 const fail = (status, reason) => { throw {status, reason} }
 
@@ -57,13 +58,17 @@ export class DailyBudget {
     this.sql.exec('CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, day TEXT, used INTEGER)')
   }
 
-  fetch() {
+  fetch(request) {
     const today = new Date().toISOString().slice(0,10)
+    if (request?.url === 'https://budget.invalid/usage') {
+      const [row] = this.sql.exec('SELECT used FROM budget WHERE id=1 AND day=?', today).toArray()
+      return Response.json({day:today, used:row?.used ?? 0})
+    }
     const rows = this.sql.exec(`
       INSERT INTO budget VALUES (1, ?, 1)
       ON CONFLICT(id) DO UPDATE SET day=excluded.day,
         used=CASE WHEN day=excluded.day THEN used+1 ELSE 1 END
-      WHERE day<excluded.day OR (day=excluded.day AND used<20000)
+      WHERE day<excluded.day OR (day=excluded.day AND used<${dailyLimit})
       RETURNING used`, today).toArray()
     return new Response(null, {status:rows.length ? 204 : 429})
   }
@@ -90,7 +95,25 @@ function challenged(bytes) {
   return /<(?:title|h1)[^>]*>\s*(?:just a moment|attention required!|verify (?:that )?you are human|verifying you are human|checking your browser)|id=["'](?:challenge-form|challenge-stage|cf-challenge-running)["']|window\._cf_chl_opt\s*=/i.test(sample)
 }
 
+async function usage(request, env) {
+  const headers = {'Cache-Control':'no-store'}
+  const empty = status => new Response(null, {status, headers})
+  if (request.method !== 'GET') return empty(405)
+  try {
+    const ip = request.headers.get('CF-Connecting-IP')
+    if (!ip || !(await env.PER_IP.limit({key:ip})).success) return empty(429)
+    const budget = env.BUDGET.get(env.BUDGET.idFromName('global'))
+    const result = await budget.fetch(new Request('https://budget.invalid/usage'))
+    if (!result.ok) return empty(503)
+    const {day,used} = await result.json()
+    return Response.json({day, used, limit:dailyLimit, enabled:env.ENABLED==='yes'}, {headers})
+  } catch {
+    return empty(503)
+  }
+}
+
 export async function relay(request, env) {
+  if (new URL(request.url).pathname === '/usage') return usage(request, env)
   if(request.headers.get('Origin')!==origin) return new Response(null,{status:403})
   const headers=new Headers({
     'Access-Control-Allow-Origin':origin,

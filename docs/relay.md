@@ -2,11 +2,21 @@
 
 [Worker source](../relay/worker.mjs) · [Site configuration](../web/relay-config.ts) · [Bundle API](bundle-api.md#public-url-relay) · [Earlier controlled trial](relay-test.md)
 
-The public endpoint is `https://dala-page-relay.edibilia.workers.dev`. Its public Turnstile site key is `0x4AAAAAAG6ASs5Z4FZo_YJb`. Both Dala and epub-tools share the origin `https://anaxonda.github.io`. The relay accepts that origin only. It cannot isolate different Pages projects on that origin.
+The public endpoint is `https://dala-page-relay.edibilia.workers.dev`. Its public Turnstile site key is `0x4AAAAAAG6ASs5Z4FZo_YJb`. Both Dala and epub-tools share the origin `https://anaxonda.github.io`. The relay accepts that origin only for publisher reads and sessions. It cannot isolate different Pages projects on that origin.
 
 ## Turn it off
 
-In Workers & Pages select **dala-page-relay → Settings → Variables and Secrets**. Set the text variable `ENABLED` to `no` and deploy the change. Requests then return HTTP 503 with `X-Relay-Error: disabled` before verification or publisher traffic. Set it to `yes` to resume. Do not delete the Durable Object to pause traffic. Direct reads still work. Removing the public site configuration disables that client alone.
+In Workers & Pages select **dala-page-relay → Settings → Variables and Secrets**. Set the text variable `ENABLED` to `no` and deploy the change. Publisher and session requests then return HTTP 503 with `X-Relay-Error: disabled` before verification or publisher traffic. Set it to `yes` to resume. Do not delete the Durable Object to pause traffic. Direct reads still work. Removing the public site configuration disables that client alone.
+
+## Daily usage
+
+Poll [GET /usage](https://dala-page-relay.edibilia.workers.dev/usage) from a scheduled server job. No Origin, cookie or session is required. A successful response contains only these fields.
+
+```json
+{"day":"2026-12-21","used":123,"limit":20000,"enabled":true}
+```
+
+The example count is illustrative. The date is UTC. A missing row or a row from another date gives zero without resetting or incrementing the stored count. The endpoint stays available when `ENABLED=no` and then returns `enabled: false`. It uses the same per-IP rate limit, sends `Cache-Control: no-store` and has no CORS header. Treat a non-200 response as a failed poll.
 
 ## Request path
 

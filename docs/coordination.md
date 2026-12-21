@@ -1,3 +1,18 @@
+## 2026-12-21 UTC · Approved-site URL capture published
+
+[Pages deployment](https://github.com/anaxonda/dala/actions/runs/50921125732) and both owner test extensions use `2792e0b582f872d42402dda14015aa09e419349a`. All six live files matched the build. Check for `capture-url` before [calling extensionCapture](bundle-api.md#capture-a-url-with-the-extension). No tab creation or relay calls. Direct redirects and PDF input are unsupported on this path. Approve only trusted sites. DNS checks send hostnames to Cloudflare.
+
+Headless Chromium and Firefox passed approved and refused sites, frames, private addresses, blocked pages, pictures and cancellation using local fixtures. Unmodified Chromium captured example.org. HN and Reddit fixtures exported stories, comments and pictures. TypeScript, engine, library and background checks passed. No master merge.
+
+| Live file | SHA-256 |
+| --- | --- |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+| capture.js | `878d1b9cb5ade5a14f7e7b2e4787e02046b5cb51cbe377a6259b95656c91e316` |
+| dala.js | `196aef89104de1cda243a655a9252b807036e03647dd09950338d91c491c4208` |
+| pdf.min.mjs | `694543845a1ceb995facd978a29fda29cd9047c97bba5409070ec77208160f8f` |
+| pdf.worker.min.mjs | `3706ba5ff76c54f2318e12019517515b489d4582778a0995cbea3d4f23fc7e09` |
+| pdfjs-LICENSE.txt | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
+
 ## 2026-12-21 UTC · Publisher toast and PDF compatibility published
 
 [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50890381795) succeeded on `browser-engine`. Pin `25dd516fcd178f60a04ecae2bd93380be5bc4b61` for epub-tools. All six live files matched the post-commit build byte for byte. Both PDF modules served as text/javascript. Both owner test builds have identical PDF modules and license. No merge.

@@ -126,3 +126,46 @@ test('GET only, origin check, rate limiter, signed sessions, verification, redir
   assert.match(await blocked.text(),/midnight UTC/)
   assert.equal(hits,before)
 })
+
+test('usage is read-only, public, rate limited and independent of relay enablement', async t => {
+  const {db,object}=counter()
+  t.after(()=>db.close())
+  const day=new Date().toISOString().slice(0,10)
+  const endpoint='https://worker.invalid/usage'
+  const headers={'CF-Connecting-IP':'192.0.2.1'}
+  let calls=0, allowed=true
+  const env={ENABLED:'no',
+    BUDGET:{idFromName:name=>name,get:id=>{assert.equal(id,'global');return object}},
+    PER_IP:{limit:async({key})=>{calls++;assert.equal(key,headers['CF-Connecting-IP']);return {success:allowed}}}}
+  async function check(used, extra={}) {
+    const before=db.prepare('SELECT * FROM budget').all()
+    const response=await relay(new Request(endpoint,{headers:{...headers,...extra}}),env)
+    assert.equal(response.status,200)
+    assert.equal(response.headers.get('Cache-Control'),'no-store')
+    assert.equal(response.headers.has('Access-Control-Allow-Origin'),false)
+    assert.deepEqual(await response.json(),{day,used,limit:20000,enabled:env.ENABLED==='yes'})
+    assert.deepEqual(db.prepare('SELECT * FROM budget').all(),before)
+  }
+  await check(0)
+  object.fetch()
+  await check(1,{Origin:origin})
+  env.ENABLED='yes'
+  await check(1,{Origin:'https://elsewhere.example'})
+  db.exec('UPDATE budget SET used=20000')
+  await check(20000)
+  db.exec("UPDATE budget SET day='2000-01-01'")
+  await check(0)
+  allowed=false
+  assert.equal((await relay(new Request(endpoint,{headers}),env)).status,429)
+  assert.equal(calls,6)
+  assert.equal((await relay(new Request(endpoint),env)).status,429)
+  for (const method of ['POST','OPTIONS']) {
+    const response=await relay(new Request(endpoint,{method,headers}),env)
+    assert.equal(response.status,405)
+    assert.equal(response.headers.has('Access-Control-Allow-Origin'),false)
+  }
+  for (const path of ['/','/session','/usage/']) {
+    assert.equal((await relay(new Request('https://worker.invalid'+path,{headers}),env)).status,403)
+  }
+  assert.equal(db.prepare('SELECT used FROM budget').get().used,20000)
+})
