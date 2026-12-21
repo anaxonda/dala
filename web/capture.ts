@@ -8,7 +8,9 @@ if(script?.src){
   const shell=script.dataset.dalaTarget
   const loader=script as HTMLScriptElement & {dalaTab?:Window|null}
   if (!("dalaTab" in loader)) {
-    try { loader.dalaTab=storyTab() } catch { /* Older bookmark. */ }
+    // Older loaders did not reserve the receiver. Try before the first await.
+    try { loader.dalaTab=window.open('',shell?'_blank':'dala') } catch { loader.dalaTab=null }
+    try { storyTab() } catch { /* Capture the thread regardless. */ }
   }
   const target=new URL(shell || 'index.html',script.src)
   if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell),loader.dalaTab)
@@ -19,9 +21,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null) {
   if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
   else target.searchParams.set('receive',id)
   const windowName=shell?'_blank':'dala'
-  // Touch browsers may suspend article requests as soon as a new tab takes focus.
-  const touch=navigator.maxTouchPoints>0 && matchMedia('(pointer: coarse)').matches
-  // Opening the receiver can suspend scroll-triggered rendering in the article.
+  let tab=receiver
   const originalUrl=location.href
   // Discourse recycles rows and updates the address as the reader scrolls.
   const posts=new Map<number,Element>()
@@ -40,7 +40,6 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null) {
     for(const row of clone.querySelectorAll('.topic-post')) row.remove()
     for(const number of [...posts.keys()].sort((a,b)=>a-b)) clone.querySelector('body')?.append(posts.get(number)!)
   }
-  let tab=receiver && !receiver.closed ? receiver : touch?null:window.open('',windowName)
   const responses:Record<string,string>={}, images:Record<string,string>={}
   const sources=new Map<string,string>()
   function prepare(root:HTMLElement, url:string, liveRoot?:HTMLElement) {
@@ -206,14 +205,14 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null) {
     return Boolean(tab)
   }
   if(tab && !tab.closed) send(tab)
-  else if(navigator.userActivation?.isActive && open()) return
   else {
     const button=document.createElement('button')
-    button.textContent='Open Dala to add this page'
+    const label=shell?'Add to epub-tools':'Add to Dala'
+    button.textContent=label
     button.style.cssText='all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px 16px;border-radius:8px;background:#116451;color:white;cursor:pointer;font:bold 16px system-ui'
     button.onclick=()=>{
       if(open()) button.remove()
-      else button.textContent='Allow pop-ups and tap to open Dala'
+      else button.textContent='Allow pop-ups · '+label
     }
     root.append(button)
   }

@@ -79,7 +79,7 @@ try {
         }
         const opened=context.waitForEvent('page')
         await page.evaluate(value=>{location.href=value},code)
-        if(path==='/blocked-popup') await page.getByRole('button',{name:'Open Dala'}).click()
+        if(path==='/blocked-popup') await page.getByRole('button',{name:'Add to Dala'}).click()
         const receiver=await opened
         await receiver.waitForEvent('close')
         const payload=await install.evaluate(()=>JSON.parse(localStorage.getItem('test-capture')))

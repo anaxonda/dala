@@ -89,7 +89,7 @@ try {
         },touch)
         const run=async()=>{
           await page.evaluate(code=>{location.href=code},code)
-          if(touch) await page.getByRole('button',{name:'Open Dala to add this page'}).click()
+          assert.equal(await page.getByRole('button',{name:'Add to Dala'}).count(),0)
         }
         for(const name of ['second','first']){
           await page.goto(articleOrigin+'/'+name)
@@ -99,12 +99,12 @@ try {
           await run()
           const receiver=await popup
           const closed=receiver.waitForEvent('close')
+          await closed
           if(name==='second' && touch){
             assert.ok(loaded.includes('/next'), 'same-site page collected before opening Dala')
             assert.ok(loaded.includes('/media/marker.png'), 'lazy image collected before opening Dala')
             assert.ok(loaded.includes('/media/marker-alt.png'), 'working fallback fetched before opening Dala')
           }
-          await closed
           const receipt=await site.evaluate(()=>JSON.parse(localStorage.getItem('test-receipt')))
           assert.ok(receipt.message.includes(`Added ✓ (${name==='second'?1:2} in queue)`),receipt.message)
           assert.match(receipt.notice,/1 image left out/)

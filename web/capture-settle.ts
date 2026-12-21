@@ -1,4 +1,4 @@
-const maxWait = 2500
+const maxWait = 5500
 const maxStops = 12
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
@@ -37,7 +37,15 @@ export async function settlePage(onStop = () => {}) {
       for (let stop = 0; stop < stops && performance.now() < deadline - 450; stop++) {
         scrolled = true
         window.scrollTo({left: scrollX, top: bottom * stop / (stops - 1), behavior: 'instant'})
-        await delay(75)
+        // A newly opened receiver can slow the publisher's rendering. Give
+        // intersection observers a frame at each stop, bounded if suspended.
+        await Promise.all([
+          delay(75),
+          Promise.race([
+            new Promise<void>(resolve => requestAnimationFrame(() => resolve())),
+            delay(Math.min(1100, Math.max(0, deadline - performance.now() - 450))),
+          ]),
+        ])
         onStop()
       }
     }

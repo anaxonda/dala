@@ -103,3 +103,9 @@ Register `receive()` on the ordinary queue page as well as on incoming bookmarkl
 A newly installed bookmarklet reserves the receiver, then tries to open the external story on the original tap. This uses the external HTTP(S) link on an HN item or Reddit link post as the signal, since the browser cannot wait for a cross-origin fetch and keep that tap active. A readable cross-site story may also open. If the second popup is blocked the thread shows an “Article missing: Open it” button. The destination has no opener. The shell displays “Tap the bookmarklet here to add this article” via the hint above. Capturing the article replaces that prompt with “Article ✓”. No extension download opens an extra tab.
 
 Older bookmarks load the new capture script where permitted. Replace the saved bookmark for tap-time opening on pages like HN that block external scripts. Regression checks use `node story-tab-test.mjs`, `node bridge-test.mjs` and `node library-test.mjs` from web/ after building. The tests intercept publisher requests locally.
+
+### Touch browsers
+
+The generated bookmark opens a receiver synchronously, before loading capture.js. It shows “Receiving…” while collecting the article, then navigates the reserved tab or reuses the listening queue. If the popup is refused, the retry is “Add to epub-tools” for the shell and “Add to Dala” for Dala. Replace previously installed bookmarks to guarantee reservation during the original tap. Older loaders can only attempt to open when the hosted script starts.
+
+Run `node mobile-handoff-test.mjs` and `node mobile-handoff-test.mjs webkit` in web/ to check delayed capture with touch and a forced popup refusal. These use Pixel 7 and iPhone 13 browser profiles. They do not automate the address bar of a physical device.

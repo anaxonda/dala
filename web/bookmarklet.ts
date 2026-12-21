@@ -24,18 +24,28 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
     return postMessage({type:'dala:add',id},location.origin)
   }
   const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null}
-  try { script.dalaTab=offer() } catch { /* Still transfer the thread. */ }
+  // Reserve the receiver before loading scripts or waiting on any network.
+  // Keep the first popup for the queue if only one is allowed per gesture.
+  const tabName=asset?'_blank':'dala'
+  try { script.dalaTab=open('',tabName) } catch { script.dalaTab=null }
+  try { offer() } catch { /* Still transfer the thread. */ }
+  try {
+    const held=script.dalaTab
+    if(held?.location.href==='about:blank') held.document.body.textContent='Receiving…'
+  } catch { /* An existing queue can be cross-origin. */ }
   function fallback() {
-    function send() {
+    function send(retry=false) {
       const receiver=new URL(asset?site:site+'index.html')
       if(asset) receiver.search+=(receiver.search?'&':'?')+'__dala_receive='+id
       else receiver.searchParams.set('receive',id)
       const held=script.dalaTab
-      const tab=held && !held.closed ? held : open(receiver.href)
-      if(tab && tab===held) tab.location.replace(receiver.href)
+      const tab=held && !held.closed ? held : retry && open('',tabName)
       if(!tab) return
       const target=receiver.origin
+      const ping=setInterval(()=>{if(!tab.closed) tab.postMessage({probe:id},target)},300)
+      setTimeout(()=>clearInterval(ping),60000)
       listen(tab,target,async ()=>{
+        clearInterval(ping)
         const clone=root.cloneNode(true) as Element
         clone.querySelectorAll('input,textarea,script,iframe,[data-dala-open]').forEach(node=>node.remove())
         // When external scripts are blocked the receiver cannot refetch even
@@ -59,13 +69,14 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
         }
         tab.postMessage({id,page:{url:location.href,html:clone.outerHTML,images}},target)
       })
+      tab.location.replace(receiver.href)
       return true
     }
     if(send()) return
     const button=document.createElement('button')
-    button.textContent='Open Dala'
-    button.onclick=()=>{if(send()) button.remove()}
-    root.append(button)
+    button.textContent=asset?'Add to epub-tools':'Add to Dala'
+    button.onclick=()=>{if(send(true)) button.remove()}
+    document.body.prepend(button)
   }
   script.onerror=fallback
   script.referrerPolicy='no-referrer'

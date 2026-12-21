@@ -16,8 +16,6 @@ export function storyTab() {
   if(!/^https?:$/.test(url.protocol) || url.username || url.password || url.hostname===hostname ||
     /(^|\.)(reddit\.com|redd\.it)$/.test(url.hostname) || /\.(png|jpe?g|gif|webp|mp4)$/i.test(url.pathname)) return
 
-  // Keep the thread when a browser permits only one new window per tap.
-  const receiver=open('','_blank')
   function launch(){
     const article=open(url.href,'_blank')
     if(article) article.opener=null
@@ -31,5 +29,4 @@ export function storyTab() {
     button.onclick=()=>{if(launch()) button.remove()}
     document.body.prepend(button)
   }
-  return receiver
 }

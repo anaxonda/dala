@@ -71,6 +71,7 @@ test('bookmarklet settles once, restores scrolling, and respects touch handoff',
         })
         const page = await context.newPage()
         await page.goto(origin + '/article')
+        const popup = context.waitForEvent('page')
         await page.evaluate(touch => {
           if (touch) Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}})
           // A busy publisher page should hit the cap even if mutations continue.
@@ -84,13 +85,6 @@ test('bookmarklet settles once, restores scrolling, and respects touch handoff',
           script.src = '/capture.js'
           document.head.append(script)
         }, touch)
-        const popup = context.waitForEvent('page')
-        if (touch) {
-          const open = page.getByRole('button', {name: 'Open Dala to add this page'})
-          await open.waitFor({timeout: 4500})
-          assert.equal(context.pages().length, 1)
-          await open.click()
-        }
         const target = await popup
         await target.waitForFunction(() => Boolean(window.captured))
         const payload = await target.evaluate(() => window.captured)
