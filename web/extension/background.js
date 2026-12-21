@@ -1,6 +1,8 @@
+import {hiddenJob} from './job-host.js';
 import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
+import {youtubeFrames, youtubeVideoId} from "../video.ts";
 
 (() => {
     const capturePrefix = "dalaCapture:";
@@ -18,8 +20,10 @@ import {extensionOptions} from '../extension-options.ts';
         return parsed.href;
     }
 
-    function localCapture(url, html) {
-        return {url: articleUrl(url), via: "extension", ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
+    function localCapture(url, html, images) {
+        const frames = youtubeFrames(url, images);
+        return {url: articleUrl(url), via: "extension", ...(typeof html === "string" && html.length <= maxHtmlLength && {html}),
+            ...(frames.length && {images: Object.fromEntries(frames.map(({src, data}) => [src, data]))})};
     }
 
     function isPage(url) {
@@ -46,12 +50,12 @@ import {extensionOptions} from '../extension-options.ts';
 
     // A verification reload destroys the content script. Keep the deadline
     // here and contact the same tab again, without refreshing or solving it.
-    async function captureTab(tab) {
+    async function captureTab(tab, videoFrames = false) {
         if (!isPage(tab?.url)) return null;
         const deadline = Date.now() + 20_000;
         let waiting = false;
         do {
-            const page = await readTab(tab, waiting);
+            const page = await readTab(tab, waiting, videoFrames);
             if (page && !page.verification) {
                 if (waiting) page.recovered = true;
                 return page;
@@ -63,11 +67,11 @@ import {extensionOptions} from '../extension-options.ts';
         return {url: articleUrl(tab.url), via: "extension", verification: true};
     }
 
-    async function readTab(tab, waiting) {
+    async function readTab(tab, waiting, videoFrames) {
         try {
-            const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture", waiting});
+            const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture", waiting, videoFrames}, {frameId: 0});
             if (articleUrl(captured?.url) === articleUrl(tab.url)) {
-                return captured.verification ? {verification: true} : localCapture(tab.url, captured.html);
+                return captured.verification ? {verification: true} : localCapture(tab.url, captured.html, captured.images);
             }
             if (waiting) return null;
         } catch {
@@ -115,9 +119,16 @@ import {extensionOptions} from '../extension-options.ts';
             const payload = mode === "download"
                 ? {captures, title: typeof title === "string" ? title.trim() : "", options: extensionOptions(storage.savedOptions)}
                 : captures;
+            if (payload.options) payload.options.openBlocked = storage.browserOpenBlocked !== false;
             await browser.storage.local.set({[key]: payload});
             url.searchParams.set(mode, "1");
             url.searchParams.set("capture", key);
+            if (mode === "download" && payload.options?.outputFormat === "epub" &&
+                (payload.options.openBlocked || ![captures].flat().some(page => page.verification))) {
+                url.searchParams.set("hidden","1");
+                try { return await hiddenJob(url); }
+                catch { url.searchParams.delete("hidden"); } // Older Chromium or an existing export.
+            }
         }
         try {
             await browser.tabs.create({url: url.href});
@@ -129,23 +140,33 @@ import {extensionOptions} from '../extension-options.ts';
 
     async function openSources(mode, sources, bundle = false, captured = null, title = '') {
         const tabs = await browser.tabs.query({});
+        const {savedOptions} = await browser.storage.local.get("savedOptions");
+        const options = extensionOptions(savedOptions);
         const captures = [];
         let remainingHtml = maxHtmlLength;
+        let remainingImages = maxHtmlLength;
         for (const source of sources) {
             const url = typeof source === "string" ? source : source.url;
             if (!isPage(url)) continue;
             const tab = tabs.find(item => item.url === url)
                 ?? tabs.find(item => articleUrl(item.url) === articleUrl(url));
-            const page = captured?.url === url ? localCapture(url, captured.html) : await captureTab(tab);
+            const videoFrames = mode === "download" && options.thumbnails && !options.noImages &&
+                !options.commentsOnly && remainingImages > 0 && Boolean(youtubeVideoId(new URL(url)));
+            const provided = captured?.url === url ? captured : null;
+            const page = provided && !videoFrames ? localCapture(url, provided.html, provided.images)
+                : await captureTab(tab, videoFrames);
             // Discard an automatically filled check-page title, never a custom one.
             if (page?.recovered && !bundle && title === tab.title) title = "";
             if (page?.verification) {
                 captures.push(page);
-            } else if (page?.html && page.html.length <= remainingHtml) {
-                remainingHtml -= page.html.length;
-                captures.push(page);
             } else {
-                captures.push({url: articleUrl(url), via: "extension"});
+                const html = page?.html ?? provided?.html;
+                const result = localCapture(url, html?.length <= remainingHtml ? html : undefined, page?.images ?? provided?.images);
+                remainingHtml -= result.html?.length ?? 0;
+                const imageLength = Object.values(result.images ?? {}).reduce((sum, data) => sum + data.length, 0);
+                if (imageLength <= remainingImages) remainingImages -= imageLength;
+                else delete result.images;
+                captures.push(result);
             }
         }
         if (!captures.length) throw new Error("Choose an HTTP or HTTPS page.");
@@ -154,14 +175,14 @@ import {extensionOptions} from '../extension-options.ts';
 
     async function handle(message, sender) {
         if (message.action === "dala-bookmarklet") {
-            const {url, html} = message.capture || {};
+            const {url, html, images} = message.capture || {};
             // Page messages may request a capture of their own document only.
             if (sender.frameId !== 0 || sender.url !== url || !isPage(url)) {
                 throw new Error("Dala can only add the current web page.");
             }
             const {dalaSites} = await browser.storage.local.get("dalaSites");
             if (!approved(new URL(url), dalaSites)) throw new Error("This site is not on your list.");
-            await openApp("add", localCapture(url, html));
+            await openApp("add", localCapture(url, html, images));
             return;
         }
         if (![browser.runtime.getURL("launch.html"), browser.runtime.getURL("popup.html")].includes(sender.url)) {
@@ -175,6 +196,7 @@ import {extensionOptions} from '../extension-options.ts';
         const [tab] = await browser.tabs.query({active: true, currentWindow: true});
         if (!isPage(tab?.url)) throw new Error("Choose an HTTP or HTTPS page.");
         if (message.action === "dala-download-page") {
+            if (!await serverAvailable()) return openSources("download", [tab.url]);
             const capture = await captureTab(tab);
             if (capture?.verification) return openApp("download", capture);
             await downloadFromShortcut(tab.url, capture?.html || null, tab.id);
@@ -183,8 +205,34 @@ import {extensionOptions} from '../extension-options.ts';
         }
     }
 
+    async function captureOpenVideo(url, sender) {
+        if (sender.url?.split(/[?#]/)[0] !== browser.runtime.getURL("app/index.html") || !isPage(url)) return;
+        const id = youtubeVideoId(new URL(url));
+        if (!id) return;
+        const tabs = await browser.tabs.query({});
+        const tab = tabs.find(tab => tab.url === url) ??
+            tabs.find(tab => isPage(tab.url) && youtubeVideoId(new URL(tab.url)) === id);
+        if (!tab?.id) return;
+        const request = () => browser.tabs.sendMessage(tab.id, {action: "dala-video-frames"}, {frameId: 0});
+        const result = await request().catch(async () => {
+            // Tabs opened before installation may have no content script.
+            if (globalThis.chrome?.scripting) {
+                await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ["chrome-shim.js", "content.js"]});
+            } else {
+                await browser.tabs.executeScript(tab.id, {file: "/content.js", frameId: 0});
+            }
+            return request();
+        });
+        if (!isPage(result?.url) || youtubeVideoId(new URL(result.url)) !== id) return;
+        return localCapture(url, undefined, result.images).images;
+    }
+
     const actions = new Set(["dala-bookmarklet", "dala-open-app", "dala-download-page", "dala-add-page"]);
     browser.runtime.onMessage.addListener((message, sender, respond) => {
+        if (message?.action === "dala-video-frames") {
+            captureOpenVideo(message.url, sender).then(images => respond({images}), () => respond({}));
+            return true;
+        }
         if (!actions.has(message?.action)) return;
         handle(message, sender).then(
             () => respond({ok: true}),

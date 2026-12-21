@@ -1,3 +1,5 @@
+import { hiddenJob, host, extensionStorage } from './job-client.ts'
+import { draft, drafts, checkpoint, discard, restore, snapshot, savedImage, part, storePart, type Draft } from './jobs.ts'
 import {verificationAdvice} from "./verification.ts"
 import { linkedQueue, storyTarget } from "./linked.ts"
 import { isSetupPage, setupAdvice } from "./setup-page.ts"
@@ -12,8 +14,10 @@ import { discoverFeedLinks, extractWithContent } from './content.ts'
 import { printBook } from './output.ts'
 import { optionsForm } from './options.ts'
 import { summarize, translate } from './translate.ts'
-import { relay } from "./relay.ts"
+import { relay, type RelayError } from "./relay.ts"
+import { extensionNetwork } from "./extension-network.ts"
 import type { Capture, Article } from './types.ts'
+import { youtubeFrames, youtubeVideoId } from './video.ts'
 
 const $ = (id:string)=>document.getElementById(id) as HTMLInputElement
 const status = (s:string)=>{ $('status').textContent=s }
@@ -22,31 +26,47 @@ const extension = /^(moz|chrome)-extension:$/.test(location.protocol)
 const form=optionsForm(extension,status)
 const publicSite = location.origin === 'https://anaxonda.github.io' && /^\/dala(?:\/|$)/.test(location.pathname)
 const archiveDates = new Set<string>()
+const relaySources = new Map<string,NonNullable<Capture['relaySource']>>()
+function snapshotDate(timestamp:string) {
+  return timestamp.slice(0,4)+'-'+timestamp.slice(4,6)+'-'+timestamp.slice(6,8)+' '+timestamp.slice(8,10)+':'+timestamp.slice(10,12)+' UTC'
+}
+function showSnapshot(timestamp:string) {
+  archiveDates.add(snapshotDate(timestamp))
+  $('relay-source').textContent = 'Wayback Machine snapshot · '+[...archiveDates].join(', ')
+  $('relay-source').hidden = false
+}
+function relayError(error:RelayError) {
+  if (error.code === 'relay-unavailable') return
+  $('relay-error').textContent = error.message
+  $('relay-error').hidden = false
+}
 const publicFetcher = publicSite ? import('./relay-config.js').then(({relayConfig}) => {
   if (!relayConfig.url || !relayConfig.turnstileSiteKey) return
-  return relay({...relayConfig, onSource: ({timestamp}) => {
-    const date = timestamp.slice(0,4)+'-'+timestamp.slice(4,6)+'-'+timestamp.slice(6,8)+' '+timestamp.slice(8,10)+':'+timestamp.slice(10,12)+' UTC'
-    archiveDates.add(date)
-    $('relay-source').textContent = 'Wayback Machine snapshot · '+[...archiveDates].join(', ')
-    $('relay-source').hidden = false
-  }, onError: error => {
-    if (error.code === 'relay-unavailable') return
-    $('relay-error').textContent = error.message
-    $('relay-error').hidden = false
-  }})
+  return relay({...relayConfig, onSource: ({timestamp}) => showSnapshot(timestamp), onError: relayError})
 }).catch(() => undefined) : Promise.resolve(undefined)
-const network = async (url:string)=>{
+const network = async (url:string,image=false)=>{
   checkJob()
   if (!/^https?:\/\//i.test(url)) throw Error('Only web links are supported.')
-  const timeout=AbortSignal.timeout(20000)
-  const signal=controller?AbortSignal.any([controller.signal,timeout]):timeout
-  const fallback=await publicFetcher
-  const response=fallback ? await fallback(url,{signal:controller?.signal}) :
-    await fetch(url,{credentials:extension && $('includeCookies').checked?'include':'omit',signal,referrerPolicy:'no-referrer'})
-  if(extension && $('openBlocked').checked && [401,403].includes(response.status) &&
-     (queue.some(page=>page.url===url) || $('links').value.split(/\s+/).includes(url))){
-    const api=(globalThis as any).browser ?? (globalThis as any).chrome
-    await api.tabs.create({url,active:false})
+  const signal = controller?.signal ?? new AbortController().signal
+  const primary = queue.some(page=>page.url===url) || $('links').value.trim().split(/\s+/).includes(url)
+  const fallback = await publicFetcher
+  const response = extension ? await extensionNetwork(url,{
+    signal, image, primary, includeCookies:$('includeCookies').checked,
+    openBlocked:$('openBlocked').checked, onRelayError:relayError,
+  }) : fallback ? await fallback(url,{signal}) :
+    await fetch(url,{credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),referrerPolicy:'no-referrer'})
+  const source = response.headers.get('X-Relay-Source')
+  if (source==='live' || (source && /^wayback;\d{14}$/.test(source))) {
+    if (source!=='live') showSnapshot(source.slice(8))
+    if (!image) {
+      relaySources.set(url,source as NonNullable<Capture['relaySource']>)
+      const page = queue.find(item=>item.url===url)
+      if (page && page.relaySource!==source) {
+        page.relaySource=source as NonNullable<Capture['relaySource']>
+        if (persistent) await records('queue',page)
+        render()
+      }
+    }
   }
   return response
 }
@@ -103,6 +123,11 @@ function render() {
     const source=document.createElement('div')
     source.className='queue-source'
     source.append(state,link)
+    if (page.relaySource==='live' || /^wayback;\d{14}$/.test(page.relaySource ?? '')) {
+      const label = document.createElement('small')
+      label.textContent = page.relaySource==='live' ? 'Via public relay' : 'Wayback snapshot · '+snapshotDate(page.relaySource!.slice(8))
+      source.append(label)
+    }
     const select=document.createElement('input')
     select.type='checkbox'
     select.checked=selected.has(page.url)
@@ -184,6 +209,7 @@ async function add(page:Queued) {
       return !sources.some(src=>src && (src.startsWith('data:') || Object.hasOwn(images,src)))
     }).length
   }
+  page.relaySource ??= relaySources.get(page.url)
   page.added=queue[i]?.added ?? Date.now()
   if(persistent) await records('queue',page)
   if(i>=0) queue[i]=page
@@ -367,6 +393,7 @@ async function queueAction(run:()=>Promise<void>) {
   controller=new AbortController()
   finishing=false
   archiveDates.clear()
+  relaySources.clear()
   $('relay-source').hidden=$('relay-error').hidden=true
   $('add').disabled=$('download').disabled=$('links').readOnly=true
   $('queue').setAttribute('aria-busy','true')
@@ -379,14 +406,82 @@ async function queueAction(run:()=>Promise<void>) {
     if(controller.signal.aborted) status('Cancelled. Your queue is unchanged except for pages already added.')
     else report(error)
   } finally {
+    controller?.abort()
     controller=undefined
     $('queue').removeAttribute('aria-busy')
     $('add').disabled=$('download').disabled=$('links').readOnly=false
     $('cancel').hidden=$('finish').hidden=progress.hidden=true
+    await showDrafts().catch(report)
   }
 }
 
-async function convert(pages:Queued[],original=false) {
+async function showDrafts(){
+  if(hiddenJob || !persistent || params.has('receive')) return
+  const section=$('resumable')
+  section.replaceChildren()
+  for(const job of await drafts()){
+    const row=document.createElement('p')
+    row.append('Unfinished book · '+(job.fields.title || job.pages[0]?.url || 'Reading list')+' ',
+      action('Resume',()=>queueAction(()=>resume(job))),
+      action('Discard',async()=>{
+        await exclusive(job.id,()=>discard(job.id))
+        await showDrafts()
+      }))
+    section.append(row)
+  }
+}
+async function exclusive(id:string,run:()=>Promise<unknown>){
+  if(!navigator.locks) return void await run()
+  await navigator.locks.request('dala-job-'+id,{ifAvailable:true},async lock=>{
+    if(!lock) throw Error('This book is already being prepared.')
+    await run()
+  })
+}
+async function resume(job:Draft){
+  const provider=$('llm-provider').value
+  restore(job.fields)
+  if(provider!==$('llm-provider').value) $('key').value=''
+  // Never restore a provider credential from IndexedDB, or send it to another endpoint.
+  if(extension && !['Local','Anthropic'].includes($('llm-provider').value)){
+    const {savedOptions}=await extensionStorage().get('savedOptions')
+    if(!$('key').value && savedOptions?.llm_provider?.toLowerCase()===$('llm-provider').value.toLowerCase()){
+      $('key').value=savedOptions.llm_api_key || ''
+    }
+  }
+  await convert(job.pages,job.original,job)
+}
+
+async function convert(pages:Queued[],original=false,previous?:Draft) {
+  if(!pages.length || !persistent) return buildBook(pages,original)
+  if(!extension && pages.some(needsCapture) && !form.read().archive) return buildBook(pages,original)
+  const fields=snapshot()
+  const job:Draft=previous ?? {id:crypto.randomUUID(),pages,original,fields,created:Date.now(),
+    automatic:extension && !fields.translation && !fields['ai-summary'] && fields.format==='epub' &&
+      pages.every(p=>p.html) && fields.images==='none' && !fields.hnComments && !fields.archive && !fields.forum}
+  await exclusive(job.id,async()=>{
+    if(previous && !await draft(job.id)) throw Error('This book has already finished.')
+    if(!previous) await checkpoint(job)
+    const handoff=()=>{
+      if(!controller?.signal.aborted) void host('continue',{id:job.id}).catch(()=>{})
+    }
+    if(extension && !hiddenJob && fields.format==='epub' && !fields.translation && !fields['ai-summary']){
+      window.addEventListener('pagehide',handoff,{once:true})
+    }
+    try {
+      await buildBook(pages,original,job)
+      await discard(job.id)
+    }catch(error){
+      if(controller?.signal.aborted) await discard(job.id)
+      else await checkpoint({...job,automatic:false})
+      throw error
+    }finally{
+      window.removeEventListener('pagehide',handoff)
+      channel?.postMessage('jobs')
+    }
+  })
+}
+
+async function buildBook(pages:Queued[],original=false,job?:Draft) {
   const options=form.read()
   if(!pages.length) throw Error('Paste a link or add a page from your bookmarks.')
   retryPages=[]
@@ -397,6 +492,7 @@ async function convert(pages:Queued[],original=false) {
     throw Error('Add the marked pages or remove them before downloading.')
   }
   const chapters:{article:Article,page:Queued}[]=[]
+  options.translation.jobId=job?.id
   const translateBook=!original && !!options.translation.provider
   const customize=options.noComments || options.commentsOnly || options.hnComments || options.archive || options.thumbnails || options.forum
   const links=linkedQueue(pages)
@@ -407,18 +503,39 @@ async function convert(pages:Queued[],original=false) {
     $('finish').hidden=finishing || !chapters.length
     status('Preparing '+(i+1)+' of '+pages.length+' · '+page.url)
     try {
+      if(extension && options.thumbnails && !options.noImages && !options.commentsOnly &&
+          youtubeVideoId(new URL(page.url)) && !youtubeFrames(page.url,page.images).length){
+        const api=(globalThis as any).browser ?? (globalThis as any).chrome
+        const result=await api.runtime.sendMessage({action:'dala-video-frames',url:page.url}).catch(()=>undefined)
+        checkJob()
+        if(result?.images) page.images={...page.images,...result.images}
+      }
       // HN's CSP can leave the bookmarklet with only the displayed thread.
       // Its public API can still provide structured replies from the site.
       const hn=new URL(page.url).hostname==='news.ycombinator.com'
       const target=page.article?.linkedArticle?.url
       const reuse=page.article && !customize && !(target && links.find(target))
-      const source=reuse?page.article!:
+      const chapterKey='chapter:'+i
+      const done=job && await part<{article:Article,linked?:string,images?:Capture['images']}>(job.id,chapterKey)
+      if(done){
+        if(done.images) page.images=done.images
+        chapters.push({article:done.article,page:links.attach(page,pages.find(p=>p.url===done.linked))})
+        continue
+      }
+      const saved=job && await part<{source:Article,linked?:string}>(job.id,'source:'+i)
+      if(saved?.linked) linked=pages.find(p=>p.url===saved.linked)
+      const source=saved?saved.source:reuse?page.article!:
         await extractWithContent(page,{...options,findLinked:links.find,onLinked:item=>{linked=item}},extension || customize || hn || !page.html || (page.via==='paste' && await publicFetcher)?network:undefined)
       checkJob()
+      if(job && !saved) await storePart(job.id,'source:'+i,{source,linked:linked?.url})
       let article=source
       if(!original && (options.summary || translateBook)){
         try {
-          if(options.summary) article=await summarize(article,options.translation,controller?.signal)
+          if(options.summary){
+            const summary=job && await part<Article>(job.id,'summary:'+i)
+            article=summary || await summarize(article,options.translation,controller?.signal)
+            if(job && !summary) await storePart(job.id,'summary:'+i,article)
+          }
           if(translateBook) article=await translate(article,options.translation,controller?.signal)
         } catch(error) {
           checkJob()
@@ -428,6 +545,7 @@ async function convert(pages:Queued[],original=false) {
         }
       }
       checkJob()
+      if(job) await storePart(job.id,chapterKey,{article,linked:linked?.url,images:page.images})
       chapters.push({article,page:links.attach(page,linked)})
     } catch(error) {
       if(finishing && controller?.signal.aborted){
@@ -459,15 +577,20 @@ async function convert(pages:Queued[],original=false) {
     if(!extension && protocol!=='https:' && !await publicFetcher){
       throw Error('Image unavailable in this capture.')
     }
-    const response=await network(url)
+    const response=job?await savedImage(job.id,url,()=>network(url,true)):await network(url,true)
     if(response.status===429) limited.add(hostname)
     return response
   }
   const {bytes,missing,missingByChapter}=await makeBook(title,chapters,images,lang,options)
   checkJob()
+  if(job?.automatic) await checkpoint({...job,automatic:false})
   const pdf=options.outputFormat==='pdf'
   if(pdf) await printBook(bytes,options.pdfPageSize)
-  else download(bytes,title+'.epub')
+  else if(hiddenJob) {
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/epub+zip'}))
+    const name=(title.replace(/[\\/:*?"<>|]/g,'_').replace(/^\.+/,'').slice(0,120)||'Dala')+'.epub'
+    await host('save',{url,name})
+  } else download(bytes,title+'.epub')
   advance(1,1)
   for(const [index,{page,article}] of chapters.entries()){
     const row=queue.find(q=>q.url===page.url && q.added===page.added)
@@ -560,7 +683,7 @@ $('download').onclick=()=>queueAction(async()=>{
 $('persist').onchange=()=>{
   persistent=$('persist').checked
   localStorage.setItem('dala:persist',String(persistent))
-  if(!persistent) status('New pages stay in this tab. Keep it open.')
+  if(!persistent) { $('resumable').replaceChildren(); status('New pages stay in this tab. Keep it open.') }
   else Promise.all([...queue.map(p=>records('queue',p)),...books.map(b=>records('books',b))]).catch(report)
 }
 async function loadQueue():Promise<Queued[]>{
@@ -577,7 +700,11 @@ async function start(){
   } catch {persistent=false;status('Storage unavailable. Keep this tab open.')}
   $('persist').checked=persistent
   render()
-  if(channel) channel.onmessage=async()=>{if(persistent){queue=await loadQueue();render()}}
+  if(channel) channel.onmessage=async event=>{
+    if(event.data==='jobs') return showDrafts()
+    if(persistent){queue=await loadQueue();books=await records('books');render()}
+  }
+  if(persistent) await showDrafts().catch(report)
   if(!extension){
     const code=bookmarklet(new URL('index.html',location.href).href)
     $('bookmark').setAttribute('href',code)
@@ -606,22 +733,30 @@ async function start(){
   $('install-link').hidden=true
   $('hint').textContent='Paste links or add tabs from the extension, then download your book.'
   $('checklist-help').textContent='Open each marked link, then add the page with the Dala extension.'
+  const storage=extensionStorage()
+  const {savedOptions:saved,dalaAnthropic:anthropic,browserOpenBlocked}=await storage.get(['savedOptions','dalaAnthropic','browserOpenBlocked'])
+  $('openBlocked').checked=browserOpenBlocked!==false
+  $('openBlocked').onchange=()=>storage.set({browserOpenBlocked:$('openBlocked').checked})
   const key=params.get('capture')
+  form.applyTranslation(anthropic?.enabled?saved ?? {}:{},anthropic ?? {})
+  const pending=params.get('resume')
+  if(hiddenJob && pending){
+    const job=await draft(pending)
+    if(job && (job.automatic || params.has('continued'))) return queueAction(()=>resume(job))
+    return
+  }
   if(!key?.startsWith('dalaCapture:')) return
-  const api=(globalThis as any).browser ?? (globalThis as any).chrome
-  const storage=api.storage.local
   const value=(await storage.get(key))[key]
   if(!value) throw Error('This page has expired. Add the page again.')
   const job:ExtensionJob|undefined='captures' in value?value:undefined
   const incoming=job?.captures ?? value
   const received:(Queued & {verification?:boolean})[]=Array.isArray(incoming)?incoming:[incoming]
-  const pages=received.filter(page=>!page.verification)
-  const checked=received.filter(page=>page.verification)
+  const pages=received.filter(page=>!page.verification || job?.options.openBlocked)
+  const checked=received.filter(page=>page.verification && !job?.options.openBlocked)
   if(job?.title) $('title').value=job.title
   if(job?.options){
     if(job.options.forumPages || job.options.maxForumPages) job.options.forum=true
-    const saved=(await storage.get('savedOptions')).savedOptions
-    form.apply(job.options,{...job.options.translation,llm_api_key:saved?.llm_api_key})
+    form.apply(job.options,{...job.options.translation,llm_api_key:saved?.llm_api_key},anthropic ?? {})
   }
   for(const p of pages) {
     if(!p.html && !params.has('download')) Object.assign(p,await prepareLink(p.url))
@@ -629,7 +764,7 @@ async function start(){
     await add(p)
   }
   await storage.remove(key)
-  history.replaceState(null,'',location.pathname)
+  if(!hiddenJob) history.replaceState(null,'',location.pathname)
   if(checked.length){
     const skipped=checked.map(page=>page.url).join(', ')
     return status(verificationAdvice+(received.length>1?' Check required for '+skipped+'. Other pages are in the queue.':''))
@@ -641,4 +776,6 @@ async function start(){
   })
   else status('Added ✓ ('+queue.length+' in queue)')
 }
-start().catch(report)
+start().catch(report).finally(()=>{
+  if(hiddenJob) void host('done',{error:!$('status').textContent?.startsWith('EPUB ready.')})
+})

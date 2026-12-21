@@ -16,7 +16,7 @@ const site = new URL("build/site/", web);
 
 const sharedFiles = ["launch.html", "launch.js", "launch.css"];
 const commonLegacyFiles = [
-    "chrome-shim.js", "icon.png", "keyboard-shortcut.js", "options.js",
+    "chrome-shim.js", "icon.png", "keyboard-shortcut.js",
     "popup.css", "queue-ui.js", "shared-forum.js"
 ];
 
@@ -27,7 +27,7 @@ function replaceRequired(source, original, replacement) {
     return source.replace(original, replacement);
 }
 
-const optionsHtml = replaceRequired(
+let optionsHtml = replaceRequired(
     await readFile(new URL("options.html", chrome), "utf8"),
     "<body>",
     `<body>
@@ -38,6 +38,21 @@ const optionsHtml = replaceRequired(
         <option value="browser">Browser only</option>
       </select>
       <span role="status" id="dala-engine-status"></span>
+      <label><input id="dala-open-blocked" type="checkbox" disabled> Open blocked pages in my browser</label>
+      <div class="hint">Used by the browser engine when it cannot read an article.</div>
+      <span role="status" id="dala-open-blocked-status"></span>
+    </section>
+    <section class="row">
+      <h2>Anthropic</h2>
+      <fieldset id="dala-anthropic-settings" disabled>
+        <label><input id="dala-anthropic-enabled" type="checkbox"> Use Anthropic for browser AI</label>
+        <p>Applies to browser translation and summaries. Your API key is saved in this extension.</p>
+        <label for="dala-anthropic-model">Model</label>
+        <input id="dala-anthropic-model" type="text" autocomplete="off" spellcheck="false">
+        <label for="dala-anthropic-key">API key</label>
+        <input id="dala-anthropic-key" type="password" autocomplete="off">
+        <div><button type="button" id="save-dala-anthropic">Save Anthropic settings</button> <span role="status" id="dala-anthropic-status"></span></div>
+      </fieldset>
     </section>
     <section class="row">
       <h2><label for="dala-sites">Sites that may use this extension</label></h2>
@@ -47,7 +62,27 @@ const optionsHtml = replaceRequired(
         placeholder="https://example.org/reading/" disabled></textarea>
       <div><button type="button" id="save-dala-sites" disabled>Save sites</button> <span role="status" id="dala-sites-status"></span></div>
     </section>`
-).replace("</body>", footer + '<script src="sites-options.js"></script></body>');
+).replace("</body>", footer + '<script src="engine-options.js"></script><script src="sites-options.js"></script><script src="anthropic-options.js"></script></body>');
+
+optionsHtml = replaceRequired(optionsHtml, "</style>", ".server-option-offline { opacity: 0.65; }\n  </style>");
+optionsHtml = replaceRequired(optionsHtml, '<label for="opt-save-folder">Save Folder</label>',
+    '<label for="opt-save-folder">Server Save Folder</label>');
+optionsHtml = replaceRequired(optionsHtml, "Works across browser and server.", "Used for server downloads.");
+optionsHtml = replaceRequired(optionsHtml, 'id="opt-server-url" placeholder="http://127.0.0.1:8000" autocomplete="off">',
+    'id="opt-server-url" placeholder="http://127.0.0.1:8000" autocomplete="off">\n    <button id="dala-check-server" type="button" disabled>Check connection</button>');
+
+let optionsScript = replaceRequired(
+    await readFile(new URL("options.js", chrome), "utf8"),
+    'loadSettings().then(async () => {\n  await refreshTranslationStatus();\n  await checkBrowserFallback();\n});',
+    "const legacyOptionsReady = loadSettings();"
+);
+optionsScript = replaceRequired(optionsScript, 'checkBrowserFallbackBtn.addEventListener("click", checkBrowserFallback);', '');
+optionsScript = replaceRequired(optionsScript, '  if (!browserFallbackStatus) return;\n  browserFallbackStatus.textContent = "Checking...";',
+    '  if (!browserFallbackStatus) return false;\n  browserFallbackStatus.textContent = "Checking...";');
+optionsScript = replaceRequired(optionsScript, '    const status = await response.json();\n    const browser =',
+    '    const status = await response.json();\n    if (status.status !== "ok") throw new Error("Unexpected server status.");\n    const browser =');
+optionsScript = replaceRequired(optionsScript, "    await renderDiagnostics(serverUrl, status);", "    await renderDiagnostics(serverUrl, status);\n    return true;");
+optionsScript = replaceRequired(optionsScript, "    renderDiagnosticsError(err);", "    renderDiagnosticsError(err);\n    return false;");
 
 const popupHtml = replaceRequired(
     await readFile(new URL("popup.html", chrome), "utf8"),
@@ -72,7 +107,7 @@ for (const message of ["Started in background...", "Bundle started..."]) {
         popupScript,
         `showStatus("${message}");`,
         `showStatus(document.getElementById("server-status").classList.contains("offline")
-            ? "Follow progress in the Dala tab." : "${message}");`
+            ? "Preparing your book in the background." : "${message}");`
     );
 }
 
@@ -88,7 +123,12 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
             outfile: fileURLToPath(new URL("content.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
-        cp(site, new URL("app/", output), {recursive: true, filter: source => !source.endsWith("/lib") && !source.endsWith("/relay-config.js")}),
+        ...["relay-content", "relay-background"].map(script => build({
+            entryPoints: [fileURLToPath(new URL(script+".ts", shared))],
+            outfile: fileURLToPath(new URL(script+".js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        })),
+        cp(site, new URL("app/", output), {recursive: true, filter: source => !source.endsWith("/lib") && !/\/relay(?:-config\.js|-page\.js|\.html)$/.test(source)}),
         build({
             entryPoints: [fileURLToPath(new URL("background.js", shared))],
             outfile: fileURLToPath(new URL("engine-bridge.js", output)),
@@ -100,9 +140,16 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
         writeFile(new URL("options.html", output), optionsHtml),
+        writeFile(new URL("options.js", output), optionsScript),
+        cp(new URL("engine-options.js", shared), new URL("engine-options.js", output)),
         build({
             entryPoints: [fileURLToPath(new URL("sites-options.js", shared))],
             outfile: fileURLToPath(new URL("sites-options.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
+        build({
+            entryPoints: [fileURLToPath(new URL("anthropic-options.js", shared))],
+            outfile: fileURLToPath(new URL("anthropic-options.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
         writeFile(new URL("popup.html", output), popupHtml),
@@ -132,11 +179,18 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
     manifest.description = "Save and bundle web articles as EPUBs.";
     (manifest.action || manifest.browser_action).default_popup = "popup.html";
     manifest.content_scripts[0].js.push("content.js");
+    manifest.content_scripts.push({
+        matches: ["https://anaxonda.github.io/dala/relay.html"],
+        js: ["relay-content.js"],
+        run_at: "document_idle",
+    });
     if (name === "chromium") {
+        manifest.permissions.push("offscreen");
         manifest.background.service_worker = "worker.js";
-        await writeFile(new URL("worker.js", output), "importScripts('background.js', 'engine-bridge.js');\n");
+        await writeFile(new URL("worker.js", output), "importScripts('background.js', 'engine-bridge.js', 'relay-background.js');\n");
     } else {
-        manifest.background.scripts.push("engine-bridge.js");
+        manifest.background.persistent = false;
+        manifest.background.scripts.push("engine-bridge.js", "relay-background.js");
     }
 
     await writeFile(new URL("manifest.json", output), JSON.stringify(manifest, null, 2) + "\n");

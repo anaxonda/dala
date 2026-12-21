@@ -6,8 +6,9 @@ import { readerHtml } from './vendor/bitextual.js'
 
 const dir = 'build/site'
 await mkdir(dir,{recursive:true})
-await build({entryPoints:['app.ts','capture.ts'], bundle:true, external:['./relay-config.js'], outdir:dir, target:'es2022', minify:true})
+await build({entryPoints:['app.ts','capture.ts','relay-page.ts'], bundle:true, external:['./relay-config.js'], outdir:dir, target:'es2022', minify:true})
 await build({entryPoints:['relay-config.ts'], format:'esm', outdir:dir, target:'es2022', minify:true})
+await copyFile('relay.html',dir+'/relay.html')
 await copyFile('style.css',dir+'/style.css')
 for (const file of ['bitextual.js','bitextual.js.LEGAL.txt']) await copyFile('vendor/'+file,dir+'/'+file)
 
@@ -39,6 +40,24 @@ async function factory(entry:string, name:string) {
     target:'es2022', write:false, minify:true})
   return result.outputFiles[0].text
 }
+// Bind Paged.js to the sandboxed print frame's DOM from the parent. The
+// frame needs no script permission and captured markup cannot run scripts.
+const pagination = await factory('node_modules/pagedjs/dist/paged.esm.js', 'Paged')
+await writeFile(dir+'/print-pagination.js', `
+export function createPreviewer(frame) {
+  const {document} = frame;
+  const requestAnimationFrame = frame.requestAnimationFrame.bind(frame);
+  const window = {
+    location: frame.location,
+    CSS: frame.CSS,
+    getComputedStyle: frame.getComputedStyle.bind(frame),
+    requestAnimationFrame,
+    ...(frame.requestIdleCallback && {requestIdleCallback: frame.requestIdleCallback.bind(frame)})
+  };
+  ${pagination}
+  return new Paged.Previewer();
+}
+`)
 const {execFileSync} = await import('node:child_process')
 const version = execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
 const footer = `
