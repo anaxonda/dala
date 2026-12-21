@@ -66,3 +66,26 @@ test("keeps Parsoid sections and creates no Wikipedia extraction on other hosts"
   assert.equal(wikipediaBody(parse(html), "https://example.org/article"), undefined)
   assert.equal(wikipediaBody(parse("<p>Blocked</p>"), "https://simple.wikipedia.org/wiki/Test"), undefined)
 })
+
+test("preserves drawing previews and links to time-based media beside their captions", async () => {
+  const thumbnail = "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/69/Printed_books%E2%80%931800.svg/120px-Printed_books.svg.png"
+  const html = `<body class="mw-parser-output parsoid-body">
+    <figure><a class="mw-file-description" href="./File:Printed_books–1800.svg">
+      <img class="mw-file-element" src="${thumbnail}" srcset="${thumbnail} 2x"></a>
+      <figcaption>Production of printed books.</figcaption></figure>
+    <figure><img class="mw-file-element" src="https://cdn.example.org/thumb/6/69/Graph.svg/120px-Graph.svg.png"></figure>
+    <figure><video data-mw-tmh data-durationhint="270" resource="./File:Press.ogv"></video>
+      <figcaption>A printing press in use.</figcaption></figure>
+    <p><audio data-mw-tmh data-durationhint="8" id="voice"></audio>
+      <a href="./File:Voice.ogg" title="Play audio"></a></p></body>`
+  const article = await extract({ url: "https://en.wikipedia.org/wiki/History_of_books", html })
+  const figures = parse(article.html).querySelectorAll("figure")
+  const drawing = figures[0].querySelector("img")
+  assert.equal(drawing?.getAttribute("src"), thumbnail)
+  assert.equal(drawing?.closest("a")?.href, "https://en.wikipedia.org/wiki/File:Printed_books%E2%80%931800.svg")
+  assert.equal(figures[0].querySelector("figcaption")?.textContent, "Production of printed books.")
+  assert.equal(figures[1].querySelector("img")?.getAttribute("src"), "https://cdn.example.org/thumb/6/69/Graph.svg/120px-Graph.svg.png")
+  assert.equal(figures[2].querySelector("a")?.href, "https://en.wikipedia.org/wiki/File:Press.ogv")
+  assert.match(figures[2].textContent!, /4:30[\s\S]*A printing press in use/)
+  assert.equal(parse(article.html).querySelector("a#voice")?.textContent, "Listen on Wikipedia (0:08)")
+})

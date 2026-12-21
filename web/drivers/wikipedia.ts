@@ -1,10 +1,31 @@
-import { hostMatches } from "./shared.ts"
+import { hostMatches, webUrl } from "./shared.ts"
 
 const pageControls = [
   "#siteNotice", "#frb-main", ".frb-dialog", ".centralNotice",
   "#toc", ".toc", ".mw-editsection", ".mw-editsection-like", ".mw-editintro",
   ".navbar", ".mw-collapsible-toggle", ".mw-ui-icon-element",
 ].join(",")
+
+function preserveMediaLinks(content: Element, url: string): void {
+  for (const media of content.querySelectorAll("video[data-mw-tmh], audio[data-mw-tmh]")) {
+    const next = media.nextElementSibling
+    const nextUrl = next?.matches("a[href]") ? webUrl(next.getAttribute("href"), url) : undefined
+    const file = webUrl(media.getAttribute("resource"), url) ?? nextUrl
+    if (!file || !hostMatches(file.hostname, "wikipedia.org") || !/\/(?:wiki\/)?File:/i.test(file.pathname)) continue
+
+    const playerLink = nextUrl?.href === file.href ? next : undefined
+    const link = playerLink ?? media.ownerDocument.createElement("a")
+    link.setAttribute("href", file.href)
+    link.textContent = media.localName === "video" ? "Watch video on Wikipedia" : "Listen on Wikipedia"
+    const duration = Number(media.getAttribute("data-durationhint"))
+    if (Number.isSafeInteger(duration) && duration > 0) {
+      link.append(` (${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, "0")})`)
+    }
+    if (media.id && !link.id) link.id = media.id
+    if (playerLink) media.remove()
+    else media.replaceWith(link)
+  }
+}
 
 export function wikipediaBody(doc: Document, url: string): string | undefined {
   if (!hostMatches(new URL(url).hostname, "wikipedia.org")) return
@@ -17,6 +38,7 @@ export function wikipediaBody(doc: Document, url: string): string | undefined {
 
   const content = article.cloneNode(true) as Element
   for (const node of content.querySelectorAll(pageControls)) node.remove()
+  preserveMediaLinks(content, url)
 
   // Parsoid attaches the article's canonical pathname to its own fragments,
   // including citation links and backlinks. Keep them usable offline.
