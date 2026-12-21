@@ -98,6 +98,10 @@ Matching ignores HTTP versus HTTPS, fragments, trailing slashes and common track
 
 Register `receive()` on the ordinary queue page as well as on incoming bookmarklet launches. When BroadcastChannel is available, a temporary receiver offers the capture to an existing tab on the same origin and path. After the chosen callback resolves, the receiver acknowledges the publisher and applies the afterForward preference described below. If no tab answers, the new tab keeps the queue. Call the returned cleanup function on teardown.
 
+### Publisher verification
+
+If the page still shows a browser check, the bookmarklet shows “Open the page, wait for the check to finish, then add it again.” on the publisher. It opens no receiver and sends no page. This check runs in the saved bookmark so it also works when external scripts are blocked. Replace older bookmarks to enable it.
+
 ### Bookmarklet article tab
 
 The bookmarklet reserves the receiver and tries the article immediately, before it requests capture.js. It uses the external HTTP(S) story on an HN item or Reddit link post as a signal. The browser cannot wait for a cross-origin fetch and preserve the tap. Even a readable story may open. Extension downloads do not open a second tab.

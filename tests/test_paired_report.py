@@ -89,3 +89,13 @@ def test_reading_review_expires_if_either_epub_changes(monkeypatch):
         assert result == "better"
         assert "full replies" in reason and "worse (TOC changed)" in reason
     assert review("a", "d") == review("x", "c") == ("worse", "TOC changed")
+
+
+def test_unmatched_svg_annotation_checks_each_member(tmp_path):
+    path = tmp_path / "reference.epub"
+    with ZipFile(path, "w") as book:
+        book.writestr("FileCommons-logo.svg", b"<!DOCTYPE html>\n<html>File description</html>")
+        book.writestr("drawing.svg", b"<svg/>")
+    assert paired_report.mislabeled_html(path, ["FileCommons-logo.svg"])
+    assert not paired_report.mislabeled_html(path, ["FileCommons-logo.svg", "drawing.svg"])
+    assert not paired_report.mislabeled_html(path, [])

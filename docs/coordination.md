@@ -1,3 +1,17 @@
+## 2026-12-21 UTC · Smithsonian check and three controls
+
+Pin `08e2a870aa8a4e0e39aeb66ae572c87ef99a0548` for [the published build](https://github.com/anaxonda/dala/actions/runs/50727008377). Both unpacked owner builds use the same revision. The live hashes matched.
+
+| lib/ file | SHA-256 |
+| --- | --- |
+| dala.js | `262f87feccaefabdec0e6f0dbffaaf6c10f1595d26a0dc9b5b877ebc2a5364e4` |
+| capture.js | `70474dc5b547ccb8cdf8dbdb8cf5378dde3bfaab18a85e51585a00b04fa53704` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+The extension waits in the original tab for up to 20 seconds, including through reloads and temporary verification query changes. A delayed reload test returned the article. A persistent check left the prior queue intact. The bookmarklet shows the advice on the publisher before attempting handoff. Replace the saved bookmark after re-pinning to pick up this inline check.
+
+[Four live rows](parity-paired.md) · [Decision](parity-report.md) · [Previous files](../parity-out/paired-before-smithsonian/index.html). The real Smithsonian check persisted. Both paths gave the requested advice and master saved the article. All six pairs on 03, 06 and 08 graded same. Rows 12 and 13 flag five HTML documents under SVG names, with no loss of real pictures. The automatic reading scores remain conservative. No Cloudflare resources or translation runs. Merge remains on hold.
+
 ## 2026-12-21 UTC · Android article handoff
 
 [Pages build](https://github.com/anaxonda/dala/actions/runs/50721147374) and both local test extensions use `3c3189bd79fbb3baf82628bdbba003d04bc41497`. All three live hashes matched. This is the new epub-tools pin.

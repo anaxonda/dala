@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import median
 from urllib.parse import quote, urlsplit
 from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 if __package__:
     from .bookmarklet_report import CASES, count, html_link, html_table, markdown_row, percentage, publisher_url
@@ -58,6 +58,17 @@ def reading_review(source, candidate, result, reason):
     return result, reason
 
 
+def mislabeled_html(path, missing):
+    if not missing or any(not name.lower().endswith(".svg") for name in missing):
+        return False
+    with ZipFile(path) as book:
+        for name in missing:
+            with book.open(name) as member:
+                if not member.read(256).lstrip().lower().startswith(b"<!doctype html>"):
+                    return False
+    return True
+
+
 def analyze(directory, raw):
     paths = {}
     for name in LABELS:
@@ -89,6 +100,8 @@ def analyze(directory, raw):
         if stats:
             result, reason = verdict(stats, source, candidate)
             result, reason = reading_review(source, candidate, result, reason)
+            if mislabeled_html(directory / "master.epub", stats["images"]["missing_paths"]):
+                reason += ". All unmatched master files are HTML pages named .svg. No real pictures were lost."
             detail = f'<p>{escape(result.title())} · {escape(reason)}</p>'
             contents = html.read_text(encoding="utf-8")
             for key in ("master", name):
