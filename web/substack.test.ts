@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom"
 import JSZip from "jszip"
 import { makeBook } from "./epub.ts"
 import { extract } from "./extract.ts"
+import type { Capture } from "./types.ts"
 
 const url = "https://letters.example.org/p/post"
 const { window } = new JSDOM("", { url })
@@ -98,4 +99,40 @@ test("keeps a Substack byline only once when the whole article is the fallback b
   const chapter = new DOMParser().parseFromString(article.html, "text/html")
   assert.equal(chapter.images.length, 1)
   assert.match(chapter.body.textContent ?? "", /Fallback post/)
+})
+
+test("keeps the article capture when a Substack discussion exceeds the extension storage limit", async () => {
+  const { window } = new JSDOM(`
+    <article class="newsletter-post">${header}
+      <div class="dt-post-body"><div class="body markup"><p>The full article.</p></div></div>
+      <div class="post-facepile-container"><img src="/reader.png" alt="Reader"></div>
+    </article>
+    <div id="discussion">${"Reply. ".repeat(215_000)}</div>`, { url })
+  let capture: ((message: { action: string }, sender: unknown, send: (page: Capture) => void) => void) | undefined
+  const browser = {
+    runtime: {
+      getManifest: () => ({ version: "test" }),
+      onMessage: { addListener: (listener: typeof capture) => { capture = listener } },
+    },
+    storage: {
+      onChanged: { addListener() {} },
+      local: { get: async () => ({}) },
+    },
+  }
+  const globals = {
+    browser, window, document: window.document, location: window.location, NodeFilter: window.NodeFilter,
+  }
+  const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Reflect.get(globalThis, key)]))
+  Object.assign(globalThis, globals)
+  try {
+    await import(new URL("./extension/content.js", import.meta.url).href)
+    assert.ok(capture)
+    const page = await new Promise<Capture>(resolve => capture!({ action: "dala-capture" }, null, resolve))
+    assert.match(page.html ?? "", /The full article/)
+    assert.match(page.html ?? "", /https:\/\/letters\.example\.org\/reader\.png/)
+    assert.doesNotMatch(page.html ?? "", /id="discussion"/)
+    assert.ok(window.document.querySelector("#discussion"))
+  } finally {
+    Object.assign(globalThis, previous)
+  }
 })

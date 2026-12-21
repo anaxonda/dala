@@ -59,6 +59,15 @@ import {prepareMedia} from "../media.ts";
             const comments = document.createTreeWalker(clone, NodeFilter.SHOW_COMMENT);
             while (comments.nextNode()) comments.currentNode.nodeValue = "";
             html = clone.outerHTML;
+            if (html.length > maxHtmlLength && clone.querySelector("article.newsletter-post .dt-post-body")) {
+                // Substack's rendered discussion can exceed the storage budget by itself.
+                // The driver fetches comments separately, so retain the rendered article and its footer.
+                const discussion = clone.querySelector("#discussion");
+                if (discussion && !discussion.closest("article.newsletter-post")) {
+                    discussion.remove();
+                    html = clone.outerHTML;
+                }
+            }
         }
         // Leave room for storage and message overhead. Longer pages can be
         // retrieved by the extension engine from their original URL.
