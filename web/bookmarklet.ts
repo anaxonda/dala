@@ -99,7 +99,7 @@ export function bookmarklet(site:string, asset?:URL){
 
 export function receiveCapture(
   id:string,
-  add:(page:Capture)=>void|Promise<void>,
+  add:(page:Capture,fromOpener:boolean)=>void|Promise<void>,
   status:(message:string)=>void,
   reusable=false,
 ){
@@ -129,7 +129,7 @@ export function receiveCapture(
         url:page.url,html:page.html,images:page.images,responses:page.responses,
         via:page.via==='extension'?'extension':'bookmarklet',
         missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0
-      })
+      },fromOpener)
       source.postMessage({received:e.data.id},e.origin)
     } catch(e){status(String(e))}
   }

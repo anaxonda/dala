@@ -109,3 +109,9 @@ Older bookmarks load the new capture script where permitted. Replace the saved b
 The generated bookmark opens a receiver synchronously, before loading capture.js. It shows “Receiving…” while collecting the article, then navigates the reserved tab or reuses the listening queue. If the popup is refused, the retry is “Add to epub-tools” for the shell and “Add to Dala” for Dala. Replace previously installed bookmarks to guarantee reservation during the original tap. Older loaders can only attempt to open when the hosted script starts.
 
 Run `node mobile-handoff-test.mjs` and `node mobile-handoff-test.mjs webkit` in web/ to check delayed capture with touch and a forced popup refusal. These use Pixel 7 and iPhone 13 browser profiles. They do not automate the address bar of a physical device.
+
+### Closing a temporary receiver
+
+In Settings → Bookmarklet, label the choice **After adding a page**. Call `dala.afterForward()` to initialize it. The default is `"close"` (Close the extra tab). Call `dala.afterForward("keep")` for Keep it open or `dala.afterForward("close")` to restore the default. The shell origin stores the value in localStorage under `dala.afterForward`. Existing `receive(onPage, onError?)` calls work unchanged.
+
+Only a receiver opened by the sending publisher can close after another same-origin, same-path tab confirms it accepted the page. It displays “Added to your open list ✓” first. An ordinary shell tab and a receiver that holds the only queue stay open.

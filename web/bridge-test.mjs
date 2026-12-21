@@ -15,7 +15,8 @@ const assets = {
 }
 const shellPath = '/custom/reading/queue'
 const shell = `<!doctype html><title>Reading shell</title><script type="module">
-  import { bookmarklet, receive, extensionPresent, extensionInfo, capture } from '/assets/nested/lib/dala.js';
+  import { bookmarklet, receive, afterForward, extensionPresent, extensionInfo, capture } from '/assets/nested/lib/dala.js';
+  window.afterForward = afterForward;
   window.captureBookmark = bookmarklet(location.href);
   window.detectExtension = extensionPresent;
   window.extensionInfo = extensionInfo;
@@ -84,7 +85,9 @@ try {
     catch(e){return e.code}
   },testUrl),'cors')
   const code = await shellPage.evaluate(() => window.captureBookmark)
+  assert.equal(await shellPage.evaluate(()=>window.afterForward()),'close')
   for (const path of ['/article', '/csp',testUrl]) {
+    if(path==='/csp') await shellPage.evaluate(()=>window.afterForward('keep'))
     const publisherPage = await context.newPage()
     const url=path===testUrl?testUrl:publisherOrigin + path
     await publisherPage.goto(url)
@@ -123,9 +126,27 @@ try {
     assert.match(capture.html, /Example cross-origin capture/)
     assert.equal(capture.responses === undefined, path === '/csp')
     assert.equal(await publisherPage.evaluate(() => window.extensionWasCalled), undefined)
-    await receiver.close()
+    await receiver.getByText('Added to your open list ✓').waitFor()
+    if(path==='/article') {
+      if(!receiver.isClosed()) await receiver.waitForEvent('close')
+    } else {
+      await receiver.waitForTimeout(1400)
+      assert.equal(receiver.isClosed(),false)
+      await receiver.close()
+    }
+    assert.equal(shellPage.isClosed(),false)
     await publisherPage.close()
   }
+  await shellPage.evaluate(()=>window.afterForward('close'))
+  await shellPage.close()
+  const publisherPage=await context.newPage()
+  await publisherPage.goto(publisherOrigin+'/article')
+  const receiverPromise=context.waitForEvent('page')
+  await publisherPage.evaluate(decodeURIComponent(code.slice('javascript:'.length)))
+  const only=await receiverPromise
+  await only.waitForFunction(()=>window.received)
+  await only.waitForTimeout(1400)
+  assert.equal(only.isClosed(),false)
 } finally {
   await browser?.close()
   shellServer.close()

@@ -13,6 +13,17 @@ export function bookmarklet(siteUrl:string|URL):string {
   return buildBookmarklet(shell.href,new URL('./capture.js',import.meta.url))
 }
 
+/** Read or save the shell's local preference. Never touch storage on import. */
+export function afterForward(choice?: "close" | "keep"): "close" | "keep" {
+  if (typeof window === "undefined") return "close"
+  try {
+    if (choice === "keep" || choice === "close") localStorage.setItem("dala.afterForward",choice)
+    return localStorage.getItem("dala.afterForward") === "keep" ? "keep" : "close"
+  } catch {
+    return choice ?? "close"
+  }
+}
+
 /** Register on the shell page and return a function that removes its message listener. */
 export function receive(
   onPage:(page:Capture)=>void|Promise<void>,
@@ -65,16 +76,29 @@ export function receive(
       peers.postMessage({find:tab})
     })
   }
-  const stop = id && receiveCapture(id,async raw=>{
+  let closing:number|undefined
+  const stop = id && receiveCapture(id,async (raw,fromOpener)=>{
+    clearTimeout(closing)
     const page = withSummary(raw)
     if (await forward(page)) {
-      setTimeout(()=>window.close(),250)
+      const notice=document.createElement("p")
+      notice.setAttribute("role","status")
+      notice.textContent="Added to your open list ✓"
+      document.body.prepend(notice)
+      setTimeout(()=>notice.remove(),3000)
+      // A matching URL alone is insufficient. Only the opening publisher's
+      // handoff can close a receiver, after a different tab accepted it.
+      if (fromOpener && afterForward()==="close") {
+        closing=window.setTimeout(()=>{
+          if (!ownsQueue && afterForward()==="close") window.close()
+        },1000)
+      }
     } else {
       await onPage(page)
       ownsQueue = true
     }
   },fail,true)
-  return () => { if (stop) stop(); channel?.close() }
+  return () => { clearTimeout(closing); if (stop) stop(); channel?.close() }
 }
 
 /** Detect the extension's marker on the current page. */
