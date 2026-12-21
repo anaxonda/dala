@@ -292,7 +292,7 @@ test("keeps the linked HN article and comments in separate chapters whether the 
       assert.match(main.body.textContent ?? "", /Publisher content is readable here/)
       assert.match(main.querySelector(".post-meta")?.textContent ?? "", /By: Publisher Author/)
     } else {
-      assert.match(main.querySelector(".missing-article")?.textContent ?? "", /couldn’t save.*use Add to Dala/s)
+      assert.match(main.querySelector(".missing-article")?.textContent ?? "", /The article wasn’t added.*Open article.*tap the bookmarklet/s)
       assert.equal(main.querySelector(".missing-article a")?.getAttribute("href"), target)
     }
     assert.deepEqual(Array.from(discussion.querySelectorAll("#c_102 > .comment a"), a => a.textContent), ["↑", "→", "⏭"])

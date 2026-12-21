@@ -6,17 +6,17 @@ import { settlePage } from './capture-settle.ts'
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
   const shell=script.dataset.dalaTarget
-  const loader=script as HTMLScriptElement & {dalaTab?:Window|null}
+  const loader=script as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement}
   if (!("dalaTab" in loader)) {
     // Older loaders did not reserve the receiver. Try before the first await.
     try { loader.dalaTab=window.open('',shell?'_blank':'dala') } catch { loader.dalaTab=null }
-    try { storyTab() } catch { /* Capture the thread regardless. */ }
+    try { loader.storyPanel=storyTab(loader.dalaTab) } catch { /* Capture the thread regardless. */ }
   }
   const target=new URL(shell || 'index.html',script.src)
-  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell),loader.dalaTab)
+  if(/^https?:$/.test(target.protocol)) void capture(target,Boolean(shell),loader.dalaTab,loader.storyPanel)
 }
 
-async function capture(target:URL,shell:boolean,receiver?:Window|null) {
+async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTMLElement) {
   const id=crypto.getRandomValues(new Uint32Array(4)).join('-')
   if(shell) target.search+=(target.search?'&':'?')+'__dala_receive='+id
   else target.searchParams.set('receive',id)
@@ -178,7 +178,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null) {
       if(e.data?.ready===id && !sent){
         sent=true
         clearTimeout(navigation)
-        targetTab.postMessage({page,id},target.origin)
+        targetTab.postMessage({page,id,openStory:panel?.isConnected && panel.dataset.dalaOpen},target.origin)
       }else if(e.data?.received===id) done()
     }
     function ping() {

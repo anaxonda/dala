@@ -1,3 +1,4 @@
+import { storyTarget } from "./linked.ts"
 import { storyTab } from "./story-tab.ts"
 import type { Capture } from './types.ts'
 
@@ -23,12 +24,12 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
     })
     return postMessage({type:'dala:add',id},location.origin)
   }
-  const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null}
+  const script=document.createElement('script') as HTMLScriptElement & {dalaTab?:Window|null; storyPanel?:HTMLElement}
   // Reserve the receiver before loading scripts or waiting on any network.
   // Keep the first popup for the queue if only one is allowed per gesture.
   const tabName=asset?'_blank':'dala'
   try { script.dalaTab=open('',tabName) } catch { script.dalaTab=null }
-  try { offer() } catch { /* Still transfer the thread. */ }
+  try { script.storyPanel=offer(script.dalaTab) } catch { /* Still transfer the thread. */ }
   try {
     const held=script.dalaTab
     if(held?.location.href==='about:blank') held.document.body.textContent='Receiving…'
@@ -70,7 +71,8 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
             if(reader.result) images[src]=String(reader.result)
           }catch{}
         }
-        tab.postMessage({id,page:{url:location.href,html:clone.outerHTML,images}},target)
+        const panel=script.storyPanel
+        tab.postMessage({id,openStory:panel?.isConnected && panel.dataset.dalaOpen,page:{url:location.href,html:clone.outerHTML,images}},target)
       })
       tab.location.replace(receiver.href)
       return true
@@ -99,16 +101,21 @@ export function bookmarklet(site:string, asset?:URL){
 
 export function receiveCapture(
   id:string,
-  add:(page:Capture,fromOpener:boolean)=>void|Promise<void>,
+  add:(page:Capture,fromOpener:boolean,story?:ReturnType<typeof forwardedStory>)=>void|Promise<void>,
   status:(message:string)=>void,
   reusable=false,
 ){
   let initialized=false
+  let cancelled=false
   let pending:{id:string;source:MessageEventSource;origin:string}|undefined
 
   async function incoming(e:MessageEvent){
     if(!e.source || !/^https?:\/\//.test(e.origin)) return
     const source=e.source as Window
+    if(source===opener && e.data?.cancelStory===true) {
+      cancelled=true
+      return
+    }
     if(typeof e.data?.probe==='string'){
       if((initialized && !reusable) || (!initialized && e.data.probe!==id)) return
       pending={id:e.data.probe,source,origin:e.origin}
@@ -125,11 +132,14 @@ export function receiveCapture(
       const {page}=e.data
       if(new URL(page.url).origin!==e.origin || typeof page.html!=='string') throw Error('Invalid page capture.')
       const missing=page.missing ?? e.data.missing // Existing bookmarks send this outside the page.
-      await add({
+      const capture:Capture={
         url:page.url,html:page.html,images:page.images,responses:page.responses,
         via:page.via==='extension'?'extension':'bookmarklet',
         missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0
-      },fromOpener)
+      }
+      const story=fromOpener && typeof e.data.openStory==="string"
+        ? forwardedStory(capture,e.data.openStory,()=>cancelled) : undefined
+      await add(capture,fromOpener,story)
       source.postMessage({received:e.data.id},e.origin)
     } catch(e){status(String(e))}
   }
@@ -139,6 +149,26 @@ export function receiveCapture(
     ? 'This site blocked the bookmark. In the article tab, choose Save page for Dala. Then choose Open file under My books and select the .dala file.'
     : 'This site blocked the bookmark. Use the Dala extension to save the page.')
   return ()=>removeEventListener('message',incoming)
+}
+
+// Some mobile browsers allow just one popup per tap. Reuse only a new,
+// disposable receiver after the other queue has acknowledged the thread.
+// Never let a message supply an arbitrary destination on the shell origin.
+function forwardedStory(page:Capture, requested:string, cancelled:()=>boolean) {
+  if (!requested || page.via !== "bookmarklet" || !opener) return
+  const source=new URL(page.url)
+  if (source.protocol!=="https:" || requested!==storyTarget(page)) return
+  const target=new URL(requested)
+  if (target.origin===source.origin || target.protocol!=="https:") return
+  return {
+    hostname:target.hostname,
+    open(){
+      if(cancelled()) return window.close()
+      opener?.postMessage({openingStory:target.href},source.origin)
+      window.opener=null
+      location.replace(target.href)
+    }
+  }
 }
 
 export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>void){
@@ -199,7 +229,7 @@ export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>v
     })
   }
 
-  receiveCapture(id,async capture=>{
+  receiveCapture(id,async (capture,_fromOpener,story)=>{
     clearTimeout(closeTimer)
     const forwarded=await forward(capture)
     if(!forwarded){
@@ -207,6 +237,8 @@ export function receive(add:(page:Capture)=>Promise<number>,status:(s:string)=>v
       holdsQueue=true
       acknowledge(count,capture.missing)
     }
-    if(persisted() || forwarded) closeTimer=window.setTimeout(()=>window.close(),1000)
+    const follow=forwarded && story
+    if(follow) status('Added ✓ · Tap the bookmarklet on '+follow.hostname+' to add the article.')
+    if(persisted() || forwarded) closeTimer=window.setTimeout(()=>follow ? follow.open() : window.close(),follow ? 2000 : 1000)
   },status,true)
 }

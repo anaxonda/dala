@@ -137,8 +137,7 @@ export async function extractHn(
 }
 
 function missingArticleHtml(url: string): string {
-  return `<div class="missing-article"><p>Dala couldn’t save the linked article.</p>
-    <p><a href="${escapeHtml(url)}">Open the linked article</a> and use Add to Dala to include it separately, or download this thread with the Dala extension.</p></div>`
+  return `<div class="missing-article"><p>The article wasn’t added. <a href="${escapeHtml(url)}">Open article</a> and tap the bookmarklet there. Then make the book again.</p></div>`
 }
 
 function capturedComments(rows: Element[]): HnComment[] {

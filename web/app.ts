@@ -119,9 +119,10 @@ function render() {
       articleLink.href=missingUrl
       articleLink.target='_blank'
       articleLink.rel='noopener noreferrer'
-      articleLink.textContent='Open it'
-      warning.append('Article missing: ',articleLink)
-      if (!extension) warning.append(' · Tap the bookmarklet here to add this article')
+      articleLink.textContent='Open article'
+      warning.append('The article is on '+new URL(missingUrl).hostname+'. 1. Tap ',articleLink)
+      if (!extension) warning.append(' 2. Tap the bookmarklet there.')
+      else warning.append(' 2. Add it with the extension.')
       row.append(warning)
     }
     return row

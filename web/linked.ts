@@ -96,6 +96,6 @@ export function linkedStatus(page: Capture, captures: Capture[]) {
   const url = storyTarget(page)
   if (!url) return
   const ready = !!linkedQueue(captures).find(url)
-  return {url, ready, label: ready ? "Article ✓" : "Article missing: Open it",
-    hint: ready ? undefined : "Tap the bookmarklet here to add this article"}
+  return {url, ready, label: ready ? "Article ✓" : "Open article",
+    hint: ready ? undefined : "The article is on "+new URL(url).hostname+". Tap Open article, then tap the bookmarklet there."}
 }

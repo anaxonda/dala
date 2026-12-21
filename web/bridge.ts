@@ -77,7 +77,7 @@ export function receive(
     })
   }
   let closing:number|undefined
-  const stop = id && receiveCapture(id,async (raw,fromOpener)=>{
+  const stop = id && receiveCapture(id,async (raw,fromOpener,story)=>{
     clearTimeout(closing)
     const page = withSummary(raw)
     if (await forward(page)) {
@@ -89,9 +89,12 @@ export function receive(
       // A matching URL alone is insufficient. Only the opening publisher's
       // handoff can close a receiver, after a different tab accepted it.
       if (fromOpener && afterForward()==="close") {
+        if (story) notice.append(" · Tap the bookmarklet on "+story.hostname+" to add the article.")
         closing=window.setTimeout(()=>{
-          if (!ownsQueue && afterForward()==="close") window.close()
-        },1000)
+          if (ownsQueue || afterForward()!=="close") return
+          if (story) story.open()
+          else window.close()
+        },story ? 2000 : 1000)
       }
     } else {
       await onPage(page)

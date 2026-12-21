@@ -96,13 +96,19 @@ if (status) {
 
 Matching ignores HTTP versus HTTPS, fragments, trailing slashes and common tracking parameters. It preserves article IDs and checks canonical and Open Graph URLs. A paste capture can record the response destination in `finalUrl`. The normal article fetch can also reveal a redirect during export. Unobservable redirects with no shared URL cannot be inferred offline.
 
-Register `receive()` on the ordinary queue page as well as on incoming bookmarklet launches. When BroadcastChannel is available, a temporary receiver offers the capture to an existing tab on the same origin and path. After the chosen callback resolves, the receiver acknowledges the publisher and closes. If no tab answers, the new tab keeps the queue. Call the returned cleanup function on teardown.
+Register `receive()` on the ordinary queue page as well as on incoming bookmarklet launches. When BroadcastChannel is available, a temporary receiver offers the capture to an existing tab on the same origin and path. After the chosen callback resolves, the receiver acknowledges the publisher and applies the afterForward preference described below. If no tab answers, the new tab keeps the queue. Call the returned cleanup function on teardown.
 
 ### Bookmarklet article tab
 
-A newly installed bookmarklet reserves the receiver, then tries to open the external story on the original tap. This uses the external HTTP(S) link on an HN item or Reddit link post as the signal, since the browser cannot wait for a cross-origin fetch and keep that tap active. A readable cross-site story may also open. If the second popup is blocked the thread shows an “Article missing: Open it” button. The destination has no opener. The shell displays “Tap the bookmarklet here to add this article” via the hint above. Capturing the article replaces that prompt with “Article ✓”. No extension download opens an extra tab.
+The bookmarklet reserves the receiver and tries the article immediately, before it requests capture.js. It uses the external HTTP(S) story on an HN item or Reddit link post as a signal. The browser cannot wait for a cross-origin fetch and preserve the tap. Even a readable story may open. Extension downloads do not open a second tab.
 
-Older bookmarks load the new capture script where permitted. Replace the saved bookmark for tap-time opening on pages like HN that block external scripts. Regression checks use `node story-tab-test.mjs`, `node bridge-test.mjs` and `node library-test.mjs` from web/ after building. The tests intercept publisher requests locally.
+Chromium can spend the only popup allowed by a tap on the receiver. If the second open fails, the publisher shows a dismissible panel with the host and two steps. The Open article button launches the page on a fresh tap. The × dismisses the panel. Neither control is copied into the book.
+
+With the default Close preference, a newly opened receiver that forwards the thread successfully to an existing queue can use its own tab for the article instead of closing. This requires the first handoff from the HTTPS opener and an exact match between the requested HTTPS address and the thread’s external story. The receiver shows the instruction for two seconds, detaches its opener and replaces its own history entry. Keep, an unconfirmed handoff and a sole shell tab do not take this route. A manual open or dismissal cancels a pending automatic visit.
+
+Use `linkedStatus` to show **Open article** with the host and the instruction to tap the bookmarklet there. The status becomes **Article ✓** after capture. For one omission with `what === "article"`, use `omitted[0].why` as the explanation and link to `omitted[0].url` with **Open article**. Avoid a second generic error heading.
+
+**Replace the saved bookmark after updating the shell pin.** HN refuses the hosted script, so an old inline fallback cannot send the new blocked-popup signal. Old bookmarks still transfer the thread. Run `node story-tab-test.mjs`, `node bridge-test.mjs` and `node library-test.mjs` in web/ after building. The mobile regression test uses real touch events and re-enables Chromium’s popup blocker on a Pixel 7 profile.
 
 ### Touch browsers
 

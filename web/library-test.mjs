@@ -103,6 +103,7 @@ try{
     }),data):await page.evaluate(exercise,data)
     assert.ifError(result.error)
     assert.equal(result.alone[0].what,'article')
+    assert.match(result.alone[0].why,/article wasn’t added.*tap the bookmarklet/)
     assert.deepEqual(result.status.map(s=>s.ready),[false,true])
     for(const [index,bytes] of result.grouped.entries()) {
       const group=await JSZip.loadAsync(bytes)

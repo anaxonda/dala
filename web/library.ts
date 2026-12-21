@@ -153,7 +153,7 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
         continue
       }
       if (article.missingLinkedArticle) omitted.push({
-        url:article.missingLinkedArticle, what:"article", why:"Open the article and add it with the bookmark or extension.",
+        url:article.missingLinkedArticle, what:"article", why:"The article wasn’t added. Open it and tap the bookmarklet there. Then make the book again.",
       })
       if (summary) article = await summarize(article, service(summary), options.signal)
       if (translation) article = await translate(article, translation, options.signal)

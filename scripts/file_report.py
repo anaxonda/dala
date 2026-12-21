@@ -78,7 +78,7 @@ def describe(path):
             "attention required! | cloudflare", "sorry, you have been blocked", "blocked by network security", "just a moment...", "access denied", "verify you are human",
             "enable javascript and cookies", "you've been blocked", "before you continue to youtube",
         )),
-        missing_article="couldn’t save the linked article" in sample,
+        missing_article="couldn’t save the linked article" in sample or "the article wasn’t added" in sample,
         toc=[line.split(" → ")[0] for name, rows in book.navigation.items() if not name.endswith(".ncx")
              for line in rows if line.strip()[:1].isdigit()],
         sha256=sha256(path.read_bytes()).hexdigest(),
