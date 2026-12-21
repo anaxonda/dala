@@ -19,6 +19,7 @@ import {extensionOptions} from '../extension-options.ts';
     }
 
     async function serverAvailable() {
+        if ((await browser.storage.local.get("dalaEngine")).dalaEngine === "browser") return false;
         const {savedOptions} = await browser.storage.local.get("savedOptions");
         const url = normalizeServerUrl(savedOptions?.server_url);
         try {

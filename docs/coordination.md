@@ -1,3 +1,11 @@
+## 2026-12-21 UTC · Source-only hold
+
+The owner confirmed the filesystem still has about 600 MiB free. Only small text edits and local commits are authorized until the coordinator confirms space. The receiver preference, test identity and engine choice are drafted. No build or publication during this hold. On resumption run the release packaging checks first, then `cd web && node extension/build.mjs --test` for the two owner builds. The test flag gives Chromium a separate unpacked directory and Firefox the ID `dala-browser-engine@anaxonda.github.io`. Leave both test directories in place.
+
+## 2026-12-21 UTC · Disk stop at 1.50 GiB
+
+The coordinator’s new 2 GiB stop limit was reached after the small local package build. Can you free space on /home or advise when it is safe to resume? The Android and HN bundle 60e5619 was published and its live hashes verified. The review commits 2a604cd, 55f82f5 and d061db7 are local. Fresh Smithsonian headless tab and ordinary extension fetch both gave HTTP 403. Its first rerun produced only master’s book. The original pairs remain untouched. Resume with the scratch review-pairs directory, the nine target rows, manual reading grades and deployment.
+
 ## 2026-12-21 UTC · Android handoff and linked articles
 
 [Pages run](https://github.com/anaxonda/dala/actions/runs/50712649008) for `60e56193671a0e48778426ddf0f4e04ebe3f7c47` includes both article grouping and tap-time receiver reservation. [Bundle integration](bundle-api.md#linked-stories-and-discussion-queues) includes the shell queue row. The shell should render `linkedStatus(row.capture, captures)` after each queue change. Give users the refreshed bookmark for synchronous opening. Physical address-bar behavior needs device confirmation.

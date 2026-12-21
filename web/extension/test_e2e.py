@@ -95,7 +95,7 @@ def check_chromium_bridge(page, version=None):
 
 class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        page = PAGE
+        page = b'{"pdf_available": true}' if self.path == "/ping" else PAGE
         if self.path.endswith("?large=1"):
             page = PAGE.replace(b"</head>", b"<script>/*" + b"x" * 1_500_000 + b"*/</script></head>")
             page = page.replace(CAPTURED_TEXT.encode(), CAPTURED_LARGE_TEXT.encode())
@@ -206,6 +206,18 @@ def chromium_test(url, scratch):
             save_sites([])
             article.wait_for_function("!document.documentElement.hasAttribute('data-dala-extension')")
             check_chromium_bridge(article)
+            # A reachable local fixture answers /ping. Browser only must
+            # still take the browser path for the actual downloads below.
+            base = url.rsplit("/", 1)[0]
+            worker.evaluate("url => chrome.storage.local.set({savedOptions:{server_url:url}})", base)
+            engine = options.locator("#dala-engine")
+            assert engine.input_value() == "auto"
+            assert worker.evaluate("() => globalThis.dalaExtension.serverAvailable()")
+            engine.select_option("browser")
+            options.locator("#dala-engine-status", has_text="Saved.").wait_for()
+            assert not worker.evaluate("() => globalThis.dalaExtension.serverAvailable()")
+            options.reload()
+            options.wait_for_function("document.querySelector('#dala-engine').value === 'browser'")
             options.close()
 
             def open_popup():
