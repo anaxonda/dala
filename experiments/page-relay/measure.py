@@ -74,7 +74,7 @@ if(location.origin === "https://anaxonda.github.io" && location.pathname.startsW
     try {
       const r=await native(endpoint,{method:'GET',mode:'cors',credentials:'omit',referrerPolicy:'no-referrer',signal:init.signal})
       const h=r.headers
-      await finish(slot,r.status,h.get('X-Relay-Source'),h.get('X-Relay-Error'),Number(h.get('X-Relay-Requests')))
+      await finish(slot,r.status,h.get('X-Relay-Source'),h.get('X-Relay-Error'),Number(h.get('X-Relay-Requests')),h.get('Content-Type'))
       // Do not pass the permit URL to extraction, the EPUB or the queue.
       const copy=new Response(r.body,{status:r.status,headers:{'Content-Type':h.get('Content-Type')||''}})
       const final=h.get('X-Relay-Final') || u.href
@@ -109,8 +109,8 @@ class Trial:
         self.calls.append(dict(status=0, source=None, error="unfinished", subrequests=0))
         return dict(slot=len(self.calls)-1, endpoint=endpoint)
 
-    def finish(self, slot, status, source, error, subrequests):
-        self.calls[slot] = dict(status=status, source=source, error=error, subrequests=subrequests)
+    def finish(self, slot, status, source, error, subrequests, mime=None):
+        self.calls[slot] = dict(status=status, source=source, error=error, subrequests=subrequests, mime=mime)
 
     def run(self, url, folder):
         self.calls = []

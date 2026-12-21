@@ -1,3 +1,9 @@
+## 2026-12-21 UTC · Temporary page relay removed
+
+[Report](relay-test.md) · [Local finished books and diffs](../parity-out/page-relay/index.html) · [Test code](../experiments/page-relay/). Both paths downloaded 21 books. Paste retained 98.47% median words and matched 128/146 real pictures. Automatic grades were 11 same, 0 better and 10 worse. Only the Julia thread needed Wayback. The owner's HN article and comments survived, but its three image URLs returned HTML.
+
+The only test Worker and its bindings were deleted. The account list showed zero matching Workers. No Pages deployment or production change. The merge stays on hold.
+
 ## 2026-12-21 UTC · Smithsonian check and three controls
 
 Pin `08e2a870aa8a4e0e39aeb66ae572c87ef99a0548` for [the published build](https://github.com/anaxonda/dala/actions/runs/50727008377). Both unpacked owner builds use the same revision. The live hashes matched.
