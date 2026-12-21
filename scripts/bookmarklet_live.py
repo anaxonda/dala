@@ -113,7 +113,9 @@ def handoff(app, article, data, work):
             download.value.save_as(temp)
             app.set_input_files("#file", temp)
             data["handoff"] = "file"
-        button = article.get_by_role("button", name="Open Dala", exact=False)
+        button = article.get_by_role("button", name="Add to Dala", exact=True)
+        if not button.count():
+            button = article.get_by_role("button", name="Open Dala", exact=False)
         if button.count() and button.first.is_visible():
             button.first.click(timeout=3000)
             data["handoff"] = "popup retry"

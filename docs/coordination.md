@@ -1,3 +1,19 @@
+## 2026-12-21 UTC · Android handoff and linked articles
+
+[Pages run](https://github.com/anaxonda/dala/actions/runs/50712649008) for `60e56193671a0e48778426ddf0f4e04ebe3f7c47` includes both article grouping and tap-time receiver reservation. [Bundle integration](bundle-api.md#linked-stories-and-discussion-queues) includes the shell queue row. The shell should render `linkedStatus(row.capture, captures)` after each queue change. Give users the refreshed bookmark for synchronous opening. Physical address-bar behavior needs device confirmation.
+
+| Asset | SHA-256 |
+| --- | --- |
+| lib/dala.js | `5858d34dbac28c0b33bcb6e765ac5bb311bb134bd3e864d70a857cf9d47a7136` |
+| lib/capture.js | `4eb205867c962b6b6df44be82aa42037daa1053aed1bf154441d155e876e3ca8` |
+| lib/bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+Delayed capture and popup retry passed on Pixel 7 Chromium and iPhone 13 WebKit profiles. Local Chromium and Firefox tests covered HN, Reddit, a blocked second popup, the existing queue tab and EPUB chapter order, including reversed captures and a separate unrelated story.
+
+## 2026-12-21 UTC · Nine-row review approved
+
+The coordinator approved scratch in /tmp/dala-browser-scratch, existing dependencies only, preserving prior evidence, at most 100 MB of new /home writes and a 2 GB stop threshold. Start with Smithsonian, trace disputed assets, review the four text and thread comparisons, then rerun the nine rows.
+
 ## 2026-12-21 UTC · Finished browser parity rerun and Pages deployment
 
 [Decision](parity-report.md) · [All 21 rows](parity-paired.md) · [Original picture audit](bookmarklet-feasibility.md) · [Local books](../parity-out/paired/index.html)

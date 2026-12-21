@@ -17,7 +17,8 @@ from file_browser import Browser, EXTENSION, SITE
 import file_master
 from parity_files import OUT, ROOT, SCRATCH, URLS, Runner, git, now, server
 
-DEST = OUT / "paired"
+DEST = Path(os.environ.get("DALA_PARITY_DEST", OUT / "paired")).resolve()
+HOME_RESERVE = 2 * 1024**3 if DEST.is_relative_to(SCRATCH.resolve()) else 5.5e9
 
 
 def bookmark(url, folder, data):
@@ -83,7 +84,7 @@ def collect(rows):
             stack.callback(pool.submit, runner.stack.close)
             threads[name] = pool, runner
         for n in rows:
-            if shutil.disk_usage(ROOT).free < 5.5e9 or shutil.disk_usage(work).free < 650e6:
+            if shutil.disk_usage(ROOT).free < HOME_RESERVE or shutil.disk_usage(work).free < 650e6:
                 raise RuntimeError("Disk limit reached")
             url = URLS[n][1]
             data = dict(master=ref, branch=branch, url=url, started=now(), builds=builds, handoff="pending", loader="unknown")
