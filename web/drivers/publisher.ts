@@ -12,6 +12,10 @@ function nasaAsset(document: Document): Element | undefined {
     if (plainText(column?.querySelector("h2")) === "Share") column?.remove()
     else icons.remove()
   }
+  // The publisher separates these adjacent spans with CSS that EPUBs don't carry.
+  for (const definition of article.querySelectorAll(".stma-tooltip-title + .stma-tooltip-body")) {
+    definition.before(" ")
+  }
   // EPUB readers should show the extended description at its original position.
   for (const disclosure of article.querySelectorAll("details.stma-extended-description")) {
     const section = document.createElement("section")

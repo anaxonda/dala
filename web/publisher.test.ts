@@ -21,6 +21,7 @@ const nasaHtml = `<title>Webb’s Deep Field - NASA Science</title>
         <h3>Extended Description</h3><p>Gravitational lensing produces long orange arcs.</p>
       </details>
       <h2>About the Object</h2><p>Constellation Volans</p>
+      <div><span class="stma-tooltip-title">Position</span><span class="stma-tooltip-body">Right ascension</span></div>
       <h3>Downloads</h3><a href="/print.tif">Full resolution</a>
     </div>
     <div class="stma-color-info-wrapper">
@@ -66,6 +67,7 @@ for (const mode of ["window", "worker"] as const) {
       assert.deepEqual(Array.from(body.querySelectorAll("img"), image => image.src), [
         "https://science.nasa.gov/deep-field.png", "https://science.nasa.gov/compass.png",
       ])
+      assert.match(body.textContent!, /Position Right ascension/)
       assert.match(body.textContent!, /1 min read[\s\S]*long orange arcs[\s\S]*Constellation Volans[\s\S]*Full resolution[\s\S]*Compass and Scale[\s\S]*Image Credit NASA and ESA/)
       assert.doesNotMatch(body.textContent!, /Explore Webb Science|Mission menu|Share/)
     }
