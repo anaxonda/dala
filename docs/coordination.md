@@ -1,3 +1,18 @@
+## 2026-12-21 UTC · Relay settings for epub-tools
+
+[Pages deployment](https://github.com/anaxonda/dala/actions/runs/50742196733) published `42a50d3cbcdfcd49900f2aee2c7867b793058d17`. Only dala.js changed in lib/. All six live files matched the local build. [Shell options](bundle-api.md#public-url-relay) accept `consented: true`, `appName: "epub-tools"` and `addHint: "Open the page and tap the bookmarklet."`. The shell handles consent. Turnstile still verifies the browser and shows a dialog when it needs input.
+
+TypeScript, window and worker bundle checks passed. Headless Chromium checked the original prompt, automatic verification, the interactive dialog, dismissal and both copy overrides with mocked Turnstile. The owner confirmed the previous live verification flow on Android Chromium with dcaulfield.com (two chapters, 247 KB). No Worker changes. The two extension test builds remain at the PDF pin below.
+
+| Live file | SHA-256 |
+| --- | --- |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+| capture.js | `9987aecd035498d97ae8617209b5feab543487b678a97f9d3b1720d8af887846` |
+| dala.js | `ca002db7502b6d027f727801a1d3f6f157898034c807b31645ced4dbb96146d1` |
+| pdf.min.mjs | `3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440` |
+| pdf.worker.min.mjs | `1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa` |
+| pdfjs-LICENSE.txt | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
+
 ## 2026-12-21 UTC · PDF input and printing
 
 [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50740708206) and both owner builds in `web/build/extension-{chromium,firefox}` use `39ddab57778a41ead7f3fa73549a1698a16ac6b1`. All six files match Pages byte for byte. Both .mjs responses have JavaScript MIME types. Pin the two PDF modules and license next to dala.js for `await dala.fromPdf(bytes, {url, name, signal, onProgress})`. Pass the returned capture to makeEpub. [API and CSP](bundle-api.md#pdf-input) · [Viewer limits](pdf-viewers.md) · [Print checks](pdf-output.md).
