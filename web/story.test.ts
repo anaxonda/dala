@@ -98,3 +98,14 @@ test("keeps the Aeon subtitle and uses one rendition of the editorial lead", asy
   assert.match(plainText(body.body), /An essay about rivers.*River surveys/)
   assert.equal(body.querySelectorAll("img").length, 1)
 })
+
+test("keeps Cloudflare alternate editions before the story", async () => {
+  const doc = await read("https://blog.cloudflare.com/story/", `
+    <title>Cache policy</title><article><header><h1>Cache policy</h1>
+    <p>Copy link</p><p>This post is also available in <a href="/fr/story/">French</a>.</p></header>
+    <p>${"Our measurements show a change in response times. ".repeat(12)}</p></article>`)
+  const lead = doc.querySelector('a[href="https://blog.cloudflare.com/fr/story/"]')
+  assert.ok(lead)
+  assert.match(plainText(doc.body), /also available in French.*Our measurements/)
+  assert.equal(plainText(doc.body).match(/also available/g)?.length, 1)
+})

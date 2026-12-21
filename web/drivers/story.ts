@@ -110,7 +110,13 @@ export function storyBody(doc: Document, url: string, newYorkerGated: boolean): 
 }
 
 export function storySummary(doc: Document, url: string): Element | null | undefined {
-  if (!hostMatches(new URL(url).hostname, "aeon.co")) return
+  const host = new URL(url).hostname
+  if (host === "blog.cloudflare.com") {
+    // Alternate editions are part of the lead, alongside the byline.
+    return Array.from(doc.querySelectorAll("article header > p")).find(paragraph =>
+      paragraph.querySelector("a[href]") && /^This post is also available in\b/i.test(plainText(paragraph)))
+  }
+  if (!hostMatches(host, "aeon.co")) return
   const description = meta(doc, "description") || meta(doc, "og:description")
   const headline = doc.querySelector("main h1")
   const subtitle = headline?.nextElementSibling
