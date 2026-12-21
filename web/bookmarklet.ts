@@ -31,10 +31,29 @@ function loadCapture(site:string, asset?:string) {
       const tab=open(receiver.href)
       if(!tab) return
       const target=receiver.origin
-      listen(tab,target,()=>{
+      listen(tab,target,async ()=>{
         const clone=root.cloneNode(true) as Element
         clone.querySelectorAll('input,textarea,script,iframe').forEach(node=>node.remove())
-        tab.postMessage({id,page:{url:location.href,html:clone.outerHTML,images:{}}},target)
+        // When external scripts are blocked the receiver cannot refetch even
+        // public same-origin pictures unless the publisher also allows CORS.
+        const images:Record<string,string>={}
+        const signal=AbortSignal.timeout(5000)
+        let left=12e6
+        for(const img of Array.from(clone.querySelectorAll('article img,main img')).slice(0,24)){
+          const src=(img as HTMLImageElement).src
+          if(!src.startsWith(location.origin+'/') || images[src] || signal.aborted) continue
+          try{
+            const r=await fetch(src,{signal,credentials:'omit',redirect:'error'})
+            if(!r.ok || !r.headers.get('content-type')?.startsWith('image/') || Number(r.headers.get('content-length'))>left) continue
+            const blob=await r.blob()
+            if((left-=blob.size)<0) break
+            const reader=new FileReader()
+            reader.readAsDataURL(blob)
+            await new Promise(resolve=>reader.onloadend=resolve)
+            if(reader.result) images[src]=String(reader.result)
+          }catch{}
+        }
+        tab.postMessage({id,page:{url:location.href,html:clone.outerHTML,images}},target)
       })
       return true
     }

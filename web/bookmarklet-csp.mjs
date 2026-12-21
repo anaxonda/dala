@@ -20,6 +20,7 @@ const site=await listen(async (req,res)=>{
 const article=await listen((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname
   if(path==='/continuation') collected++
+  if(path==='/picture.png') return res.writeHead(200,{'Content-Type':'image/png'}).end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64'))
   if(path==='/api/v1/posts/golden-post') return res.end(JSON.stringify({
     id:42,title:'CSP article',body_html:'<p>This rendered article is ready to read.</p>',
     publishedBylines:[{name:'An author',email:'private@example.org'}], viewer:{email:'private@example.org'}
@@ -34,6 +35,7 @@ const article=await listen((req,res)=>{
     (path==='/p/golden-post'?'<meta name="substack:post_id" content="42">':'')+
     '<p>This rendered article can be handed off even when fetching additional resources is unavailable.</p>'+
     (path==='/continuation'?'':'<a rel="next" href="/continuation">Next</a>')+
+    (path.startsWith('/blocked')?'<img src="/picture.png"><img src="/non-image">':'')+
     '<input value="private text"><textarea>private notes</textarea>'+
     '<script type="application/json">{"private":"embedded"}</script></article></main>'+
     (path==='/forum'?'<noscript data-path="/forum"><div class="crawler-post"><div class="post" itemprop="text">A server-rendered forum reply.</div></div></noscript>':'')+
@@ -84,6 +86,10 @@ try {
         assert.equal(payload.url,article.origin+path)
         assert.match(payload.html,/This rendered article/)
         assert.doesNotMatch(payload.html,/private text|private notes|embedded/)
+        if(path.startsWith('/blocked')){
+          assert.deepEqual(Object.keys(payload.images),[article.origin+'/picture.png'])
+          assert.match(payload.images[article.origin+'/picture.png'],/^data:image\/png;base64,/)
+        }
         assert.equal(captureRequests-before.captureRequests,Number(path==='/allowed'))
         assert.equal(collected-before.collected,Number(path==='/allowed'))
         assert.equal(Object.hasOwn(payload.responses||{},article.origin+'/continuation'),path==='/allowed')

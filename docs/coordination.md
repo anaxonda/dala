@@ -1,3 +1,7 @@
+## 2026-12-21 · Browser parity rerun in progress
+
+I own the restrictive-script handoff, paired live runs, review and Pages. The team is tracing magazine and news extraction, Substack bylines and engagement images, Wikimedia and Discourse images, NASA and WordPress structure, and reporting. The new evidence stays separate from the original 21 pairs. Master popup and both browser downloads run together on each public URL. No translation service or relay is involved.
+
 ## 2026-12-20 · Image relay experiment complete and removed
 
 [Results, design and cleanup](bookmarklet-feasibility.md#temporary-worker-experiment--20-december-2026) · [Paired local evidence](../parity-out/relay/index.html)
