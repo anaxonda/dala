@@ -1,6 +1,7 @@
 import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {prepareMedia} from "../media.ts";
+import {captureYouTubeFrames} from "../video.ts";
 
 (() => {
     const version = browser.runtime.getManifest().version;
@@ -42,10 +43,12 @@ import {prepareMedia} from "../media.ts";
     let adding = false;
     const maxHtmlLength = 1_500_000;
 
-    async function capturePage() {
+    async function capturePage(videoFrames) {
         // The Substack footer hydrates after the article. A quick toolbar
         // click can otherwise lose all its portraits and counts.
         const url = location.href;
+        const images = videoFrames ? await captureYouTubeFrames(document, videoFrames === "periodic").catch(() => ({})) : {};
+        if (location.href !== url) throw new Error("Page changed during capture");
         if (location.hostname.endsWith(".wikipedia.org") && document.querySelector(".geo-inline")) {
             for (let i = 0; i < 20 && !document.querySelector(".wmamapbutton"); i++) {
                 await new Promise(resolve => setTimeout(resolve, 150));
@@ -99,16 +102,22 @@ import {prepareMedia} from "../media.ts";
         }
         // Leave room for storage and message overhead. Longer pages can be
         // retrieved by the extension engine from their original URL.
-        return {url: location.href, via: "extension", ...(html.length <= maxHtmlLength && {html})};
+        return {url, via: "extension", ...(html.length <= maxHtmlLength && {html}),
+            ...(Object.keys(images).length && {images})};
     }
 
     browser.runtime.onMessage.addListener((message, sender, respond) => {
+        if (message.action === "dala-video-frames") {
+            const url = location.href;
+            captureYouTubeFrames(document, true).then(images => respond({url, images}), () => respond(null));
+            return true;
+        }
         if (message.action !== "dala-capture") return;
         if (verificationPending(message.waiting)) {
             respond({url: location.href, verification: true});
             return;
         }
-        capturePage().then(respond, () => respond(null));
+        capturePage(message.videoFrames ? "periodic" : undefined).then(respond, () => respond(null));
         return true; // Keep the Chrome message channel open until capture finishes.
     });
 
@@ -127,7 +136,7 @@ import {prepareMedia} from "../media.ts";
         adding = true;
         let ok = false;
         try {
-            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: await capturePage()});
+            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: await capturePage("current")});
             ok = response?.ok === true;
         } catch (error) {
             console.warn("Dala could not add this page", error);

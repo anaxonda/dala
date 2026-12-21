@@ -125,6 +125,28 @@ test("adds YouTube thumbnails only on request", async () => {
   assert.match(article.html, /FieldLog001\/hq3.jpg/)
 })
 
+test("places captured YouTube frames in timestamp order and ignores frames belonging to other videos", async () => {
+  const url = "https://www.youtube.com/watch?v=FieldLog001"
+  const jpeg = "data:image/jpeg;base64,/9j/4A=="
+  const page = {
+    url,
+    html: ["0:00", "1:04", "2:01"].map((time, index) =>
+      `<ytd-transcript-segment-renderer><span class="segment-timestamp">${time}</span><span class="segment-text">Part ${index + 1}</span></ytd-transcript-segment-renderer>`).join(""),
+    images: {
+      [url + "#dala-frame=140000"]: jpeg,
+      ["https://www.youtube.com/watch?v=Different#dala-frame=12000"]: jpeg,
+      [url + "#dala-frame=64000"]: jpeg,
+      [url + "#dala-frame=72000"]: jpeg,
+      [url + "#dala-frame=1000"]: "data:image/svg+xml;base64,invalid",
+    },
+  }
+  const plain = await extractWithContent(page, {})
+  assert.doesNotMatch(plain.html, /<img/)
+  const article = await extractWithContent(page, { thumbnails: true })
+  assert.match(article.html, /Part 2<\/p><img[^>]+64000[^>]+><img[^>]+72000[^>]+><p>.*Part 3<\/p><img[^>]+140000/)
+  assert.doesNotMatch(article.html, /img.youtube.com|Different|dala-frame=1000/)
+})
+
 test("discovers RSS and Atom links within a date range, newest first if requested", async () => {
   const root = "https://example.org/"
   const atom = "https://example.org/atom.xml"
@@ -164,4 +186,128 @@ test("newest first alone leaves ordinary links intact until feed discovery is en
   assert.deepEqual(calls, [])
   assert.deepEqual(await discoverFeedLinks([url], { feed: true, newestFirst: true }, fetcher), [recent, old])
   assert.deepEqual(calls, [url])
+})
+
+test("uses a sitemap index for dates older than the blog feed and ignores other origins", async () => {
+  const root = "https://field.example/"
+  const calls: string[] = []
+  const fetcher = replay({
+    [root]: '<link rel="alternate" type="application/atom+xml" href="https://unrelated.example/feed">',
+    [root + "feed"]: '<rss><channel><item><link>/recent</link><pubDate>2025-04-02</pubDate></item></channel></rss>',
+    [root + "sitemap.xml"]: `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <sitemap><loc>${root}posts-sitemap.xml</loc></sitemap>
+      <sitemap><loc>https://unrelated.example/sitemap.xml</loc></sitemap>
+      <sitemap><loc>${root}sitemap.xml</loc></sitemap>
+    </sitemapindex>`,
+    [root + "posts-sitemap.xml"]: `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
+      <url><loc>${root}older</loc><lastmod>2025-03-05</lastmod></url>
+      <url><loc>${root}newer</loc><news:news><news:publication_date>2025-03-20</news:publication_date></news:news><lastmod>2025-04-02</lastmod></url>
+      <url><loc>${root}check-the-post</loc></url>
+      <url><loc>https://unrelated.example/in-range</loc><lastmod>2025-03-05</lastmod></url>
+    </urlset>`,
+    [root + "check-the-post"]: '<meta property="article:published_time" content="2025-03-10">',
+  }, calls)
+  assert.deepEqual(await discoverFeedLinks([root], {
+    startDate: "2025-03", endDate: "2025-03", newestFirst: true,
+  }, fetcher), [root + "newer", root + "check-the-post", root + "older"])
+  assert.ok(calls.every(url => url.startsWith(root)))
+  assert.equal(calls.filter(url => url === root + "sitemap.xml").length, 1)
+})
+
+test("reads paginated WordPress posts from a same-origin advertised REST base", async () => {
+  const root = "https://field.example/"
+  const rest = root + "blog/wp-json/wp/v2/posts?per_page=50"
+  const calls: string[] = []
+  const fixtures = replay({
+    [root]: '<link rel="https://api.w.org/" href="/blog/wp-json/?unused=value">',
+    [root + "feed"]: "<rss><channel></channel></rss>",
+  }, calls)
+  const fetcher: Fetcher = async url => {
+    if (!url.startsWith(rest)) return fixtures(url)
+    calls.push(url)
+    return Response.json([{ link: root + (url.includes("page=1") ? "recent" : "old"), date_gmt: url.includes("page=1")
+      ? "2025-03-22T00:00:00" : "2025-03-01T00:00:00" }], { headers: { "X-WP-TotalPages": "2" } })
+  }
+  assert.deepEqual(await discoverFeedLinks([root], {
+    startDate: "2025-03", endDate: "2025-03", newestFirst: true,
+  }, fetcher), [root + "recent", root + "old"])
+  assert.deepEqual(calls.filter(url => url.startsWith(rest)), [
+    rest + "&page=1&_fields=link%2Cdate_gmt%2Cdate", rest + "&page=2&_fields=link%2Cdate_gmt%2Cdate",
+  ])
+})
+
+test("uses a publisher's public same-origin Ghost Content API metadata", async () => {
+  const root = "https://field.example/"
+  const endpoint = root + "ghost/api/content/posts/?key=1234567890abcdef1234567890&limit=50&page=1&fields=url%2Cpublished_at"
+  const calls: string[] = []
+  const fetcher = replay({
+    [root]: `<script data-ghost="https://unrelated.example" data-key="abcdef1234567890abcdef1234"></script>
+      <script data-ghost="${root}?ignored=private" data-key="1234567890abcdef1234567890"></script>`,
+    [endpoint]: { posts: [{ url: root + "ghost-post/", published_at: "2025-03-20" }], meta: { pagination: { next: null } } },
+  }, calls)
+  assert.deepEqual(await discoverFeedLinks([root], { feed: true }, fetcher), [root + "ghost-post/"])
+  assert.deepEqual(calls.filter(url => url.includes("/ghost/api/")), [endpoint])
+  assert.ok(calls.every(url => url.startsWith(root) && !url.includes("ignored")))
+})
+
+test("uses Substack archive offsets and dates even when the API returns short pages", async () => {
+  const root = "https://field.substack.com/"
+  const archive = root + "api/v1/archive?sort=new&limit=50&offset="
+  const calls: string[] = []
+  const fetcher = replay({
+    [root + "rss.xml"]: "<rss><channel></channel></rss>",
+    [archive + "0"]: [{ canonical_url: root + "p/new", post_date: "2025-03-25" }],
+    [archive + "1"]: [{ slug: "old", post_date: "2025-03-01" }],
+    [archive + "2"]: [],
+  }, calls)
+  assert.deepEqual(await discoverFeedLinks([root], {
+    startDate: "2025-03", endDate: "2025-03",
+  }, fetcher), [root + "p/old", root + "p/new"])
+  assert.deepEqual(calls.filter(url => url.startsWith(archive)), [archive + "0", archive + "1", archive + "2"])
+})
+
+test("crawls linked blog archives and relative older pages without crossing origins or repeating pages", async () => {
+  const root = "https://field.example/"
+  const post = (name: string, date: string) =>
+    `<article><h2><a href="/${name}">${name}</a></h2><time datetime="${date}">${date}</time></article>`
+  const calls: string[] = []
+  const fetcher = replay({
+    [root]: '<nav><a href="/journal/archive/">Archive</a></nav>',
+    [root + "journal/archive/"]: post("new", "2025-03-29") + '<a href="page/2/" rel="next">Older</a>',
+    [root + "journal/archive/page/2/"]: post("old", "2025-03-15") + post("earlier", "2025-01-01") +
+      '<a href="/journal/archive/" rel="next">Archive root</a><a href="https://unrelated.example/" rel="next">Other blog</a>',
+  }, calls)
+  assert.deepEqual(await discoverFeedLinks([root], {
+    startDate: "2025-03", endDate: "2025-03", newestFirst: true,
+  }, fetcher), [root + "new", root + "old"])
+  assert.equal(calls.filter(url => url === root + "journal/archive/").length, 1)
+  assert.ok(calls.every(url => url.startsWith(root)))
+})
+
+test("stops a looping archive crawl even when each page links to a distinct URL", async () => {
+  const root = "https://field.example/"
+  let calls = 0
+  const result = await discoverFeedLinks([root], { feed: true }, async url => {
+    calls++
+    const page = Number(new URL(url).searchParams.get("page"))
+    return url === root || page > 0
+      ? new Response(`<article><h2><a href="/post">Post</a></h2><time datetime="2025-03-15"></time></article>
+          <a href="?page=${page + 1}" rel="next">Older</a>`)
+      : new Response(null, { status: 404 })
+  })
+  assert.deepEqual(result, [root + "post"])
+  assert.ok(calls < 30, `made ${calls} requests`)
+})
+
+test("checks a site's sitemap when a pasted feed contains only newer posts", async () => {
+  const root = "https://field.example/"
+  const rss = root + "feed"
+  const fetcher = replay({
+    [rss]: "<rss><channel><item><link>/recent</link><pubDate>2025-04-02</pubDate></item></channel></rss>",
+    [root + "sitemap.xml"]: `<urlset><url><loc>${root}old</loc><lastmod>2025-03-01</lastmod></url></urlset>`,
+  })
+  assert.deepEqual(await discoverFeedLinks([rss], {
+    startDate: "2025-03", endDate: "2025-03",
+  }, fetcher), [root + "old"])
 })

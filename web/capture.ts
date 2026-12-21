@@ -2,6 +2,7 @@ import { storyTab } from "./story-tab.ts"
 import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts'
 import { prepareMedia } from './media.ts'
 import { settlePage } from './capture-settle.ts'
+import { captureYouTubeFrames } from './video.ts'
 
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
@@ -23,6 +24,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
   const windowName=shell?'_blank':'dala'
   let tab=receiver
   const originalUrl=location.href
+  const videoFrames=await captureYouTubeFrames(document).catch(()=>({}))
   // Discourse recycles rows and updates the address as the reader scrolls.
   const posts=new Map<number,Element>()
   function rememberPosts(){
@@ -40,7 +42,7 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     for(const row of clone.querySelectorAll('.topic-post')) row.remove()
     for(const number of [...posts.keys()].sort((a,b)=>a-b)) clone.querySelector('body')?.append(posts.get(number)!)
   }
-  const responses:Record<string,string>={}, images:Record<string,string>={}
+  const responses:Record<string,string>={}, images:Record<string,string>={...videoFrames}
   const sources=new Map<string,string>()
   function prepare(root:HTMLElement, url:string, liveRoot?:HTMLElement) {
     if(!root.querySelector('.crawler-post, .topic-post .cooked')){

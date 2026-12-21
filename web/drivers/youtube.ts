@@ -1,6 +1,7 @@
 import type { Capture, Fetcher } from "../types.ts"
+import { isYouTube, youtubeVideoId } from "../video.ts"
 import {
-  articleTitle, capturedResponses, decodeEntities, escapeHtml, hostMatches, parseJson,
+  articleTitle, capturedResponses, decodeEntities, escapeHtml, parseJson,
   plainText, readResponse, webUrl,
 } from "./shared.ts"
 import type { Extracted } from "./shared.ts"
@@ -22,9 +23,7 @@ interface Player {
   }
 }
 
-export function isYouTube(host: string): boolean {
-  return host === "youtu.be" || hostMatches(host, "youtube.com") || hostMatches(host, "youtube-nocookie.com")
-}
+export { isYouTube }
 
 export function captionsFromApi(body?: string): Caption[] {
   const payload = parseJson<Caption[] | Json3>(body)
@@ -118,9 +117,8 @@ export async function extractYouTube(
   capture: Capture, document: Document | undefined, fetcher?: Fetcher,
 ): Promise<Extracted | undefined> {
   const source = new URL(capture.url)
-  const id = source.hostname === "youtu.be" ? source.pathname.split("/")[1]
-    : source.searchParams.get("v") || source.pathname.match(/^\/(?:embed|v|live|shorts)\/([^/]+)/)?.[1]
-  if (!id || !/^[\w-]+$/.test(id)) return
+  const id = youtubeVideoId(source)
+  if (!id) return
   const player = readPlayer(document)
   const saved = capturedResponses(capture, url => isYouTube(url.hostname) &&
     (url.pathname === "/api/timedtext" || url.pathname === "/transcript" || url.pathname === "/youtubei/v1/get_transcript") &&
