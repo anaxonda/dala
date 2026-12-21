@@ -41,7 +41,17 @@ import {prepareMedia} from "../media.ts";
     let adding = false;
     const maxHtmlLength = 1_500_000;
 
-    function capturePage() {
+    async function capturePage() {
+        // The Substack footer hydrates after the article. A quick toolbar
+        // click can otherwise lose all its portraits and counts.
+        const url = location.href;
+        if (document.querySelector("article.newsletter-post .dt-post-body")) {
+            for (let attempt = 0; attempt < 25; attempt++) {
+                if (document.querySelector("article.newsletter-post .post-facepile-container img")) break;
+                await new Promise(resolve => setTimeout(resolve, 100));
+                if (location.href !== url) throw new Error("Page changed during capture");
+            }
+        }
         const root = document.documentElement;
         const clone = root.cloneNode(true);
         prepareMedia(clone, document.baseURI, root);
@@ -75,7 +85,9 @@ import {prepareMedia} from "../media.ts";
     }
 
     browser.runtime.onMessage.addListener((message, sender, respond) => {
-        if (message.action === "dala-capture") respond(capturePage());
+        if (message.action !== "dala-capture") return;
+        capturePage().then(respond, () => respond(null));
+        return true; // Keep the Chrome message channel open until capture finishes.
     });
 
     window.addEventListener("message", async event => {
@@ -93,7 +105,7 @@ import {prepareMedia} from "../media.ts";
         adding = true;
         let ok = false;
         try {
-            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: capturePage()});
+            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: await capturePage()});
             ok = response?.ok === true;
         } catch (error) {
             console.warn("Dala could not add this page", error);

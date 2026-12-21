@@ -127,6 +127,9 @@ test("keeps the article capture when a Substack discussion exceeds the extension
   try {
     await import(new URL("./extension/content.js", import.meta.url).href)
     assert.ok(capture)
+    const footer = window.document.querySelector(".post-facepile-container")!
+    footer.remove()
+    setTimeout(() => window.document.querySelector("article")!.append(footer), 30)
     const page = await new Promise<Capture>(resolve => capture!({ action: "dala-capture" }, null, resolve))
     assert.match(page.html ?? "", /The full article/)
     assert.match(page.html ?? "", /https:\/\/letters\.example\.org\/reader\.png/)
