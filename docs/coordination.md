@@ -1,3 +1,18 @@
+## 2026-12-21 UTC · Custom relay settings published
+
+[Pages deployment](https://github.com/anaxonda/dala/actions/runs/50922779944), library and both rebuilt test extensions use `afdda1c70c67b0ff7ae0afc8ba6f4da06e7ca61f`. Pin all six files below. The live bytes match the local build. [API](bundle-api.md#public-url-relay) exports `defaultRelayConfig` and `validateRelayConfig({url, turnstileSiteKey})`. The [setup guide](own-relay.md) covers a fresh Cloudflare account. The extension reads its own stored settings. Use `capture-url` for extension capture before trying the shell's relay.
+
+Worker `024aa076-d46b-4989-a5c3-f3bfae45ea18` keeps the same shared origin, widget, secret bindings, DailyBudget namespace, rate binding and ENABLED=yes. Two GET /usage responses were `{"day":"2026-12-21","used":18,"limit":20000,"enabled":true}`. Missing origin, missing grant and invalid proof remained refused. TypeScript, engine, library, settings, Worker and staging tests passed. Chromium checked default, archive and custom extension relay downloads with controlled Turnstile and Worker responses. The fresh-account steps were dry-run tested without creating another account or Worker. No merge.
+
+| Live file | SHA-256 |
+| --- | --- |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+| capture.js | `878d1b9cb5ade5a14f7e7b2e4787e02046b5cb51cbe377a6259b95656c91e316` |
+| dala.js | `6aee96ee8c6818454f7d1ac989da177e3459c94429746044ee4756d2233e8767` |
+| pdf.min.mjs | `694543845a1ceb995facd978a29fda29cd9047c97bba5409070ec77208160f8f` |
+| pdf.worker.min.mjs | `3706ba5ff76c54f2318e12019517515b489d4582778a0995cbea3d4f23fc7e09` |
+| pdfjs-LICENSE.txt | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
+
 ## 2026-12-21 UTC · Read-only relay monitoring live
 
 Worker commit `7de9510820782ce89d9e8cb6b757506c429cad32`, deployment `36b8f768-4814-4a7a-9b94-dcccf6c484f1`. [GET /usage](relay.md#daily-usage) returned `{"day":"2026-12-21","used":18,"limit":20000,"enabled":true}` twice after an initial 503 during rollout. No Origin or grant required. No CORS header, no-store, same rate binding. Rejected missing origin (403), missing session or proof (401) and invalid proof (403). Both secrets, DailyBudget namespace and ENABLED=yes preserved.
