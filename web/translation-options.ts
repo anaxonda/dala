@@ -16,10 +16,19 @@ export interface PopupTranslationSettings {
   llm_api_key?: string
 }
 
+export interface AnthropicSettings {
+  enabled?: boolean
+  model?: string
+  key?: string
+}
+
+export const defaultAnthropicModel = "claude-haiku-5-5"
+
 const defaultModels: Record<LlmProvider, string> = {
   OpenRouter: "deepseek/deepseek-v4-flash-0731",
   OpenAI: "gpt-6-luna",
   Gemini: "gemini-3.5-flash-lite",
+  Anthropic: defaultAnthropicModel,
   Local: "",
 }
 
@@ -36,16 +45,17 @@ function languageCode(value: string) {
   return language
 }
 
-export function translationOptionsFromPopup(settings: PopupTranslationSettings = {}) {
+export function translationOptionsFromPopup(settings: PopupTranslationSettings = {}, anthropic?: AnthropicSettings) {
   const selected = settings.llm_provider?.toLowerCase() ?? "auto"
   const model = settings.llm_model ?? ""
   const key = settings.llm_api_key?.trim() ?? ""
   const keyProvider = providerForKey(key)
   const inferred = (keyProvider === "Anthropic" ? undefined : keyProvider) ??
     (model.startsWith("gemini-") ? "Gemini" : model.startsWith("gpt-") ? "OpenAI" : "OpenRouter")
-  const llmProvider = selected === "auto" ? inferred : (Object.keys(defaultModels) as LlmProvider[])
-    .find(provider => provider.toLowerCase() === selected) ?? inferred
-  const unsupportedKey = selected === "anthropic" || keyProvider === "Anthropic"
+  const directAnthropic = Boolean(anthropic && (anthropic.enabled || selected === "anthropic"))
+  const llmProvider = directAnthropic ? "Anthropic" : (Object.keys(defaultModels) as LlmProvider[])
+    .find(provider => provider !== "Anthropic" && provider.toLowerCase() === selected) ?? inferred
+  const aiModel = directAnthropic ? (selected === "anthropic" && model) || anthropic?.model?.trim() : model
   const mode = settings.translation_provider
   const displays: TranslationDisplay[] = ["underneath", "side_by_side", "popup_footnote", "replace"]
   const scopes: TranslationScope[] = ["article-captions", "article", "all-readable"]
@@ -59,8 +69,8 @@ export function translationOptionsFromPopup(settings: PopupTranslationSettings =
     scope: scopes.find(value => value === settings.translation_scope) ?? "article-captions",
     glossary: settings.translation_glossary ?? "",
     cache: settings.translation_cache ?? false,
-    model: model || defaultModels[llmProvider],
-    key: unsupportedKey || (keyProvider && llmProvider !== keyProvider) ? "" : key,
+    model: aiModel || defaultModels[llmProvider],
+    key: directAnthropic ? anthropic?.key?.trim() ?? "" : keyProvider && llmProvider !== keyProvider ? "" : key,
     endpoint: "",
   }
   return { translation, summary: Boolean(settings.summary) }
@@ -70,8 +80,9 @@ export function mountTranslationOptions(
   container: HTMLElement,
   status: (message: string) => void,
   settings?: PopupTranslationSettings,
+  anthropic?: AnthropicSettings,
 ) {
-  const initial = translationOptionsFromPopup(settings)
+  const initial = translationOptionsFromPopup(settings, anthropic)
   container.innerHTML = `
     <details>
       <summary>Translation and AI summary</summary>
@@ -108,10 +119,11 @@ export function mountTranslationOptions(
       </div>
       <div id="llm" hidden>
         <label>AI service
-          <select id="llm-provider"><option>OpenRouter</option><option>OpenAI</option><option>Gemini</option><option>Local</option></select>
+          <select id="llm-provider"><option>OpenRouter</option><option>OpenAI</option><option>Gemini</option><option>Local</option>${anthropic ? "<option>Anthropic</option>" : ""}</select>
         </label>
         <label>Model <input id="model" autocomplete="off"></label>
-        <label>API key <input id="key" type="password" autocomplete="off"></label>
+        <label id="key-field">API key <input id="key" type="password" autocomplete="off"></label>
+        <p id="anthropic-key-help" hidden>Manage your Anthropic API key in the extension’s settings.</p>
         <label id="local" hidden>Local API address <input id="endpoint" type="url" placeholder="http://localhost:11434/v1"></label>
       </div>
       <p id="translation-privacy" hidden>Article text is sent to the chosen service. New API keys stay in this tab.</p>
@@ -137,7 +149,7 @@ export function mountTranslationOptions(
   field("translation-scope").value = initial.translation.scope ?? "article-captions"
   field("translation-glossary").value = initial.translation.glossary ?? ""
   find<HTMLInputElement>("translation-cache").checked = initial.translation.cache ?? false
-  key.value = initial.translation.key
+  key.value = initial.translation.llmProvider === "Anthropic" ? "" : initial.translation.key
   model.value = initial.translation.model
   field("endpoint").value = initial.translation.endpoint
 
@@ -153,7 +165,7 @@ export function mountTranslationOptions(
       glossary: field("translation-glossary").value,
       cache: checked("translation-cache"),
       model: model.value,
-      key: key.value,
+      key: llm.value === "Anthropic" ? anthropic?.key?.trim() ?? "" : key.value,
       endpoint: field("endpoint").value,
     }
     return { translation, summary: summaryField.checked }
@@ -162,11 +174,13 @@ export function mountTranslationOptions(
     find("languages").hidden = !mode.value
     find("llm").hidden = !summaryField.checked && (!mode.value || mode.value === "google")
     find("local").hidden = llm.value !== "Local"
+    find("key-field").hidden = llm.value === "Anthropic"
+    find("anthropic-key-help").hidden = llm.value !== "Anthropic"
     find("translation-privacy").hidden = !mode.value && !summaryField.checked
   }
   llm.onchange = () => {
     key.value = ""
-    model.value = defaultModels[llm.value as LlmProvider]
+    model.value = llm.value === "Anthropic" && anthropic?.model?.trim() || defaultModels[llm.value as LlmProvider]
     render()
   }
   mode.onchange = render

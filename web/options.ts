@@ -1,6 +1,6 @@
 import type { ExtensionOptions } from './extension-options.ts'
 import { mountTranslationOptions } from './translation-options.ts'
-import type { PopupTranslationSettings } from './translation-options.ts'
+import type { AnthropicSettings, PopupTranslationSettings } from './translation-options.ts'
 
 const field = (id:string)=>document.getElementById(id) as HTMLInputElement
 const checks = ['grayscale','thumbnails','hnComments','archive','forum','newestFirst','includeCookies','openBlocked'] as const
@@ -8,6 +8,9 @@ const checks = ['grayscale','thumbnails','hnComments','archive','forum','newestF
 export function optionsForm(extension:boolean, status:(s:string)=>void) {
   const area=field('translation-options')
   let translation=mountTranslationOptions(area,status)
+  function applyTranslation(settings:PopupTranslationSettings, anthropic?:AnthropicSettings) {
+    translation=mountTranslationOptions(area,status,settings,anthropic)
+  }
   field('extension-options').hidden=!extension
   function refresh() {
     const pdf=field('format').value==='pdf'
@@ -24,7 +27,8 @@ export function optionsForm(extension:boolean, status:(s:string)=>void) {
   }
   refresh()
   return {
-    apply(options:ExtensionOptions,settings:PopupTranslationSettings) {
+    applyTranslation,
+    apply(options:ExtensionOptions,settings:PopupTranslationSettings,anthropic?:AnthropicSettings) {
       for(const name of checks) field(name).checked=options[name]
       field('format').value=options.outputFormat
       field('size').value=options.pdfPageSize
@@ -35,7 +39,7 @@ export function optionsForm(extension:boolean, status:(s:string)=>void) {
       field('feed').checked=!!(options.startDate || options.endDate)
       field('startDate').value=options.startDate
       field('endDate').value=options.endDate
-      translation=mountTranslationOptions(area,status,settings)
+      applyTranslation(settings,anthropic)
       refresh()
     },
     read() {

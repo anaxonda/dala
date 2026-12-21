@@ -32,21 +32,3 @@ save.addEventListener("click", async () => {
         save.disabled = false;
     }
 });
-
-const engine = document.getElementById("dala-engine");
-const feedback = document.getElementById("dala-engine-status");
-browser.storage.local.get("dalaEngine").then(({dalaEngine}) => {
-    engine.value = dalaEngine === "browser" ? "browser" : "auto";
-    engine.disabled = false;
-}).catch(() => { feedback.textContent = "Could not load your engine choice."; });
-engine.onchange = async () => {
-    engine.disabled = true;
-    try {
-        await browser.storage.local.set({dalaEngine:engine.value});
-        feedback.textContent = "Saved.";
-    } catch {
-        feedback.textContent = "Could not save. Try again.";
-    } finally {
-        engine.disabled = false;
-    }
-};

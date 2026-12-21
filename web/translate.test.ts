@@ -80,6 +80,40 @@ test("OpenAI-compatible services receive text and their own credentials", async 
   assert.equal(call, cases.length)
 })
 
+test("Anthropic sends Messages API requests and joins only returned text blocks", async t => {
+  isolatedDom(t)
+  const request = t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    assert.equal(url.href, "https://api.anthropic.com/v1/messages")
+    assert.equal(init.method, "POST")
+    assert.equal(init.redirect, "error")
+    assert.equal(init.credentials, "omit")
+    const headers = new Headers(init.headers)
+    assert.equal(headers.get("Authorization"), "Bearer sk-ant-example")
+    assert.equal(headers.get("anthropic-version"), "2026-10-21")
+    assert.equal(headers.get("anthropic-dangerous-direct-browser-access"), "true")
+    const body = JSON.parse(init.body as string)
+    assert.equal(body.model, settings.model)
+    assert.equal(body.max_tokens, 8192)
+    assert.match(body.system, /JSON array/)
+    assert.equal(body.messages[0].role, "user")
+    assert.deepEqual(JSON.parse(body.messages[0].content), {
+      language: "es", source: "en", items: ["News", "Hello", "reader"],
+    })
+    return Response.json({ content: [
+      { type: "thinking", thinking: "Internal reasoning" },
+      { type: "text", text: '["Noticias","Hola",' },
+      { type: "tool_use", text: "Unexpected block" },
+      { type: "text", text: '"lectora"]' },
+    ] })
+  })
+  const result = await translate(article, {
+    ...settings, provider: "Anthropic", key: "sk-ant-example", sourceLanguage: "en", endpoint: "https://example.org",
+  })
+  assert.equal(result.title, "Noticias")
+  assert.match(result.html, /Hola .*lectora/)
+  assert.equal(request.mock.callCount(), 1)
+})
+
 function isolatedDom(t: TestContext, html = "") {
   const { window } = new JSDOM(html, { url: "https://dala.example.org" })
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
@@ -98,15 +132,16 @@ function isolatedDom(t: TestContext, html = "") {
 test("explicit fallback uses the selected source language and enforces the glossary", async t => {
   isolatedDom(t)
   const request = t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
-    if (url.hostname === "openrouter.ai") return new Response(null, { status: 503 })
+    if (url.hostname === "api.anthropic.com") return new Response(null, { status: 503 })
     assert.equal(url.hostname, "translate.googleapis.com")
     assert.equal(url.searchParams.get("sl"), "en")
     assert.equal((init.body as URLSearchParams).get("q"), "News\n\nHello")
     assert.equal(new Headers(init.headers).has("Authorization"), false)
+    assert.equal(new Headers(init.headers).has("anthropic-dangerous-direct-browser-access"), false)
     return Response.json([[["Noticias\n\nHola"]]])
   })
   const result = await translate({ ...article, html: "<p>Hello Reader</p>" }, {
-    ...settings, provider: "OpenRouter", key: "example", sourceLanguage: "en",
+    ...settings, provider: "Anthropic", key: "sk-ant-example", sourceLanguage: "en",
     fallback: true, glossary: "Reader=Lectura",
   })
   assert.equal(result.html, "<p>Hola Lectura</p>")
@@ -195,15 +230,35 @@ test("translation controls inherit legacy options without redistributing a misma
   assert.equal(read().summary, true)
 })
 
-test("a mismatched or unsupported API key fails before any request or fallback", async t => {
+test("a mismatched API key fails before any request or fallback", async t => {
   isolatedDom(t)
   const request = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("Unexpected request")
   })
   const options = { ...settings, provider: "OpenAI", fallback: true }
   await assert.rejects(translate(article, { ...options, key: "sk-or-example" }), /API key for OpenAI/)
-  await assert.rejects(translate(article, { ...options, key: "sk-ant-example" }), /Choose a supported AI provider/)
+  await assert.rejects(translate(article, { ...options, key: "sk-ant-example" }), /API key for OpenAI/)
   assert.equal(request.mock.callCount(), 0)
+})
+
+test("Anthropic queue controls use the extension credential and leave it out of the form field", t => {
+  const document = isolatedDom(t, '<div id="mount"></div>')
+  const previous = {
+    translation_enabled: true, translation_provider: "llm-google", translation_target_lang: "es",
+    llm_provider: "openrouter", llm_model: "server-model", llm_api_key: "sk-or-example",
+  }
+  const anthropic = { enabled: true, key: "sk-ant-example", model: "claude-example" }
+  const container = document.getElementById("mount")!
+  const read = mountTranslationOptions(container, () => {}, previous, anthropic)
+  assert.deepEqual(read(), translationOptionsFromPopup(previous, anthropic))
+  assert.equal(read().translation.provider, "Anthropic")
+  assert.equal(read().translation.model, "claude-example")
+  assert.equal(read().translation.key, "sk-ant-example")
+  assert.equal(read().translation.fallback, true)
+  assert.equal(container.querySelector<HTMLInputElement>("#key")!.value, "")
+  mountTranslationOptions(container, () => {}, previous)
+  const services = container.querySelector<HTMLSelectElement>("#llm-provider")!
+  assert.equal(Array.from(services.options).some(option => option.value === "Anthropic"), false)
 })
 
 test("switching the AI service clears an inherited API key", t => {

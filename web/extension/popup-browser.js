@@ -35,10 +35,10 @@ function withBrowserFallback(id, action) {
 document.addEventListener("DOMContentLoaded", () => {
     withBrowserFallback("btn-test-translation", async () => {
         await saveOptions();
-        const {savedOptions} = await browser.storage.local.get("savedOptions");
+        const {savedOptions, dalaAnthropic} = await browser.storage.local.get(["savedOptions", "dalaAnthropic"]);
         const {translation} = translationOptionsFromPopup({
             ...savedOptions, translation_enabled: true, translation_cache: false
-        });
+        }, dalaAnthropic);
         if (!translation.language) throw new Error("Set a target language first.");
         showStatus("Testing translation…");
         showStatus(await testTranslation(translation));

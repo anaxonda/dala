@@ -1,6 +1,7 @@
+import { part, storePart } from "./jobs.ts"
 import type { Article } from "./types.ts"
 
-export type LlmProvider = "OpenAI" | "OpenRouter" | "Gemini" | "Local"
+export type LlmProvider = "OpenAI" | "OpenRouter" | "Gemini" | "Anthropic" | "Local"
 export type TranslationDisplay = "underneath" | "side_by_side" | "popup_footnote" | "replace"
 export type TranslationScope = "article-captions" | "article" | "all-readable"
 
@@ -14,6 +15,7 @@ export interface TranslationOptions {
   scope?: TranslationScope
   glossary?: string
   cache?: boolean
+  jobId?: string
   model: string
   key: string
   endpoint: string
@@ -25,7 +27,7 @@ const cacheKey = "dala:translation-cache"
 const maxCacheLength = 300_000
 type TranslateBatch = (items: string[]) => Promise<string[]>
 
-export function providerForKey(key: string): LlmProvider | "Anthropic" | undefined {
+export function providerForKey(key: string): LlmProvider | undefined {
   if (key.startsWith("AIza")) return "Gemini"
   if (key.startsWith("sk-or-")) return "OpenRouter"
   if (key.startsWith("sk-ant-")) return "Anthropic"
@@ -37,9 +39,9 @@ export function clearTranslationCache() {
 }
 
 async function cachedBatch(batch: TranslateBatch, options: TranslationOptions, items: string[]) {
-  if (!options.cache || !globalThis.crypto?.subtle) return batch(items)
+  if ((!options.cache && !options.jobId) || !globalThis.crypto?.subtle) return batch(items)
   const { provider, llmProvider, language, sourceLanguage, fallback, model, endpoint } = options
-  const input = JSON.stringify([provider, llmProvider, language, sourceLanguage, fallback, model, endpoint, items])
+  const input = JSON.stringify([provider, llmProvider, language, sourceLanguage, fallback, model, endpoint, options.glossary, items])
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input))
   const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
   function readCache(): Record<string, string[]> {
@@ -49,9 +51,12 @@ async function cachedBatch(batch: TranslateBatch, options: TranslationOptions, i
       return {}
     }
   }
-  const hit = readCache()[key]
+  const jobKey='translation:'+key
+  const hit = (options.jobId && await part<string[]>(options.jobId,jobKey)) || (options.cache && readCache()[key])
   if (Array.isArray(hit) && hit.length === items.length && hit.every(value => typeof value === "string")) return hit
   const result = await batch(items)
+  if (options.jobId) await storePart(options.jobId,jobKey,result)
+  if (!options.cache) return result
   try {
     const cache = { ...readCache(), [key]: result }
     let serialized = JSON.stringify(cache)
@@ -131,8 +136,30 @@ function llmClient(options: TranslationOptions, signal?: AbortSignal) {
   if (provider !== "local" && !key) throw new Error("Enter an API key for the AI provider")
   const keyProvider = providerForKey(key)
   if (keyProvider && provider !== keyProvider.toLowerCase()) {
-    throw new Error(keyProvider === "Anthropic" ? "Choose a supported AI provider and its API key"
-      : `Enter an API key for ${name}`)
+    throw new Error(`Enter an API key for ${name}`)
+  }
+  if (provider === "anthropic") {
+    const url = new URL("https://api.anthropic.com/v1/messages")
+    return async (system: string, text: string): Promise<string> => {
+      const result = await requestJson(url, {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+          "anthropic-version": "2026-10-21",
+          "anthropic-dangerous-direct-browser-access": "true",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 8192,
+          system,
+          messages: [{ role: "user", content: text }],
+        }),
+      }, name, signal)
+      const blocks: unknown = result?.content
+      return Array.isArray(blocks) ? blocks.map(block =>
+        block?.type === "text" && typeof block.text === "string" ? block.text : "",
+      ).join("") : ""
+    }
   }
   if (provider === "gemini") {
     if (!/^[\w.-]+$/.test(model)) throw new Error("Enter a Gemini model ID")
