@@ -144,3 +144,12 @@ test("normalizes common superscript and compatibility note markers", () => {
   assert.deepEqual(["¹", "[１２]", "[iv]", "[a]", "†", "**"].map(normalizePdfNoteLabel),
     ["1", "12", "iv", "a", "†", "**"])
 })
+
+test("keeps the bottom of dense bibliography and affiliation lists in place", () => {
+  for(const labels of [["[15] Smith","[16] Jones","[17] Reed"],["1 University","2 Institute","3 College"]]){
+    const rows=labels.map((text,i)=>line(text,650+i*16,{size:9}))
+    const parsed=preparePdfLinks([[line("Prose",50),...rows]], [[]], [{height:792}])
+    assert.equal(parsed.renderNotes(),"")
+    assert.ok(rows.every(row=>parsed.pages[0].includes(row)))
+  }
+})

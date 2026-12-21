@@ -297,6 +297,15 @@ export function preparePdfLinks(
       group.push(line)
       columns.set(column, group)
     }
+    // Journals link citations and affiliations with the same superscript
+    // geometry as notes. Keep dense lists in place and use their PDF jumps.
+    const bibliography = lines.filter(line => /^\[\s*\d+\s*\]/.test(line.text)).length >= 3
+    const affiliations = lines.filter(line => /\b(?:universit\p{L}*|institut\p{L}*|laborator\p{L}*|college|department|centre|INFN)\b/iu.test(line.text)).length >= 3 &&
+      lines.filter(line => /^\d+\s*\p{L}/u.test(line.text) || /^\d+$/.test(line.text)).length >= 3
+    if (bibliography || affiliations) {
+      previousByColumn.clear()
+      continue
+    }
     for (const [column, group] of columns) {
       const note = splitBottom(page, group, previousByColumn.get(column))
       if (note) previousByColumn.set(column, note)
