@@ -128,7 +128,7 @@ export async function relay(request, env) {
     for(;;){
       if(snapshot && (u.origin!=='https://web.archive.org' || !/^\/web\/\d{14}id_\//.test(u.pathname))) fail(502,'archive redirect')
       await checkDNS(u.hostname)
-      const r=await send(u.href,{headers:{'User-Agent':agent, Accept:'text/html, application/xhtml+xml, image/*'}})
+      const r=await send(u.href,{headers:{'User-Agent':agent, Accept:'text/html, application/xhtml+xml, application/pdf, image/*'}})
       if([301,302,303,307,308].includes(r.status)){
         await r.body?.cancel()
         if(++redirects>5 || !r.headers.has('location')) fail(502,'redirect')
@@ -141,9 +141,11 @@ export async function relay(request, env) {
       }
       const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()
       const image=/^image\/[\w.+-]+$/.test(type)
-      if(!image && type!=='text/html' && type!=='application/xhtml+xml') fail(415,'type')
-      const bytes=await limited(r,image?10000000:5000000)
-      if(!image && challenged(bytes)) return null
+      const pdf=type==='application/pdf'
+      if(!image && !pdf && type!=='text/html' && type!=='application/xhtml+xml') fail(415,'type')
+      const bytes=await limited(r,image||pdf?10000000:5000000)
+      if(pdf && !new TextDecoder().decode(bytes.subarray(0,1024)).startsWith('%PDF-')) fail(415,'type')
+      if(!image && !pdf && challenged(bytes)) return null
       if(!r.ok) fail(502,'upstream')
       headers.set('Content-Type',type)
       if(!snapshot) headers.set('X-Relay-Final',u.href)

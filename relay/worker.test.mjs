@@ -99,7 +99,13 @@ test('GET only, origin check, rate limiter, signed sessions, verification, redir
   assert.equal(hits,6)
   reply=()=>Response.json({a:'no'})
   assert.equal((await run()).status,415)
-  for(const [type,bytes] of [['text/html',5000001],['image/jpeg',10000001]]){
+  reply=()=>new Response('<html>',{headers:{'Content-Type':'application/pdf'}})
+  assert.equal((await run()).status,415)
+  reply=()=>new Response('%PDF-1.7',{headers:{'Content-Type':'application/pdf'}})
+  const document=await run()
+  assert.equal(document.headers.get('Content-Type'),'application/pdf')
+  assert.equal(await document.text(),'%PDF-1.7')
+  for(const [type,bytes] of [['application/pdf',10000001],['text/html',5000001],['image/jpeg',10000001]]){
     reply=()=>new Response(new Uint8Array(bytes),{headers:{'Content-Type':type}})
     assert.equal((await run()).status,413)
   }
