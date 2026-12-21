@@ -73,3 +73,19 @@ def test_paired_report_reuses_cache_and_detects_a_replaced_epub(tmp_path, monkey
     paired_report.report(folder, markdown)
     assert len(calls) == 1
     assert (directory / "paired-summary.json").read_text() != first
+
+
+def test_reading_review_expires_if_either_epub_changes(monkeypatch):
+    monkeypatch.setattr(paired_report, "REVIEWS", [{
+        "master": "a", "candidates": ["b", "c"],
+        "verdict": "better", "reason": "Includes full replies.",
+    }])
+
+    def review(a, b):
+        return paired_report.reading_review({"sha256": a}, {"sha256": b}, "worse", "TOC changed")
+
+    for candidate in ("b", "c"):
+        result, reason = review("a", candidate)
+        assert result == "better"
+        assert "full replies" in reason and "worse (TOC changed)" in reason
+    assert review("a", "d") == review("x", "c") == ("worse", "TOC changed")

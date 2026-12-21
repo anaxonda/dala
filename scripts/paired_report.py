@@ -36,13 +36,26 @@ METHOD = (
     "candidate comparisons zero credit. Paired totals use rows with a completed diff. "
     "Pages without master words are omitted from the paired median. "
     "Availability counts inspectable EPUBs, including captured block pages. "
-    "The reading verdict accounts for block pages, missing content, and TOC changes."
+    "The reading verdict accounts for block pages, missing content, and TOC changes. "
+    "Reading reviews apply only to the two exact EPUB hashes reviewed. Same allows omitted "
+    "controls and repeated labels. Better requires additional readable material without an "
+    "editorial loss. Each review retains the automatic verdict and unmodified counts."
 )
 FILE_ERRORS = (OSError, BadZipFile, ParseError, KeyError, ValueError, AttributeError)
 
 
 def diff_name(name):
     return f"master-{name}.html"
+
+
+REVIEWS = json.loads(Path(__file__).with_name("paired_reviews.json").read_text())
+
+
+def reading_review(source, candidate, result, reason):
+    for review in REVIEWS:
+        if source["sha256"] == review["master"] and candidate["sha256"] in review["candidates"]:
+            return review["verdict"], f"Reading review · {review['reason']} Automatic check · {result} ({reason})."
+    return result, reason
 
 
 def analyze(directory, raw):
@@ -75,6 +88,7 @@ def analyze(directory, raw):
                 reason = f"Cannot compare EPUBs ({type(error).__name__})"
         if stats:
             result, reason = verdict(stats, source, candidate)
+            result, reason = reading_review(source, candidate, result, reason)
             detail = f'<p>{escape(result.title())} · {escape(reason)}</p>'
             contents = html.read_text(encoding="utf-8")
             for key in ("master", name):
@@ -182,7 +196,7 @@ def report(folder: Path, markdown: Path):
     markdown.parent.mkdir(parents=True, exist_ok=True)
     local_url = quote(relpath(folder, markdown.parent))
     version = sha256()
-    for source in ("paired_report.py", "file_report.py", "file_diff.py", "file_images.py"):
+    for source in ("paired_reviews.json", "paired_report.py", "file_report.py", "file_diff.py", "file_images.py"):
         version.update(Path(__file__).with_name(source).read_bytes())
     stats_rows, html_rows, markdown_rows = [], [], []
     revisions, starts, finishes = set(), [], []

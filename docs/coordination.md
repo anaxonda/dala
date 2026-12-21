@@ -1,3 +1,17 @@
+## 2026-12-21 UTC · Receiver and test builds published
+
+Disk hold lifted at 8.2 GiB. The [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50718110525) and both unpacked test builds use `02b76ed683d9d9c168865b5184bfb910c662b7e8`. Live SHA-256 checks matched the local files.
+
+| lib/ file | SHA-256 |
+| --- | --- |
+| dala.js | `014932a3e7e11ef2eab8ef6adac295e373fc5cffd0869d75ccff68b7675089bc` |
+| capture.js | `9d625f92e59352aa050fce3f1b5a55b5c6d729dc9930665b481b879cdd87ef6d` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
+For epub-tools Settings → Bookmarklet, read `afterForward()` and set `afterForward("close")` (default) or `afterForward("keep")`. The localStorage preference belongs to the shell. The receiver only schedules a close after another tab on the same origin and path accepts a handoff from the opener. Chromium covered both choices and a sole receiver.
+
+Load `web/build/extension-chromium/` or `web/build/extension-firefox/manifest.json`. Both show **dala (browser engine)**, a purple BE icon and build 02b76ed683d9. Separate extension identities isolate settings. Choose **Browser only** in settings to test with a server running. Automatic is the default. Both headless browsers saved a rendered article and verified the site marker. Chromium also tested the switch with a reachable ping fixture and a settings reload. Test branding requires `node extension/build.mjs --test` in web after packaging. The unsigned release archives retain the original identity.
+
 ## 2026-12-21 UTC · Source-only hold
 
 The owner confirmed the filesystem still has about 600 MiB free. Only small text edits and local commits are authorized until the coordinator confirms space. The receiver preference, test identity and engine choice are drafted. No build or publication during this hold. On resumption run the release packaging checks first, then `cd web && node extension/build.mjs --test` for the two owner builds. The test flag gives Chromium a separate unpacked directory and Firefox the ID `dala-browser-engine@anaxonda.github.io`. Leave both test directories in place.

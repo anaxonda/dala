@@ -1,0 +1,42 @@
+[
+  {
+    "row": "02",
+    "master": "9bf6892b25f201189e3ed1a02205229445fae9b9e127712fe7b40a4a03715e3e",
+    "candidates": [
+      "a5b6f502af4658070c29e34eba587c5a88d5a72e9a89d11b312a0463e1b26e71",
+      "6393781330024575488a8fb02fde5f7cda94e997b23a86083e6ba43f90beb56d"
+    ],
+    "verdict": "same",
+    "reason": "All eight pictures, prose, byline, time and role survive. Master repeats author credits and includes font controls, subscription links and comment counts."
+  },
+  {
+    "row": "10",
+    "master": "789c0ab95bbcd28faf964b334582db137cc3bea712a231758692928db360e123",
+    "candidates": [
+      "b3415ca48a28d565fbd163366e75c2084f0ac0c0cd1cdd3b7bae508e2b377229",
+      "87bac7e1734dbfd24569e6599fec4a7c5debe1a8325fb9c30dd5145ebb266de8"
+    ],
+    "verdict": "same",
+    "reason": "All prose and illustrations survive. One gallery caption appears once instead of nine times. The playback warning is omitted."
+  },
+  {
+    "row": "17",
+    "master": "901312d34d56e3eed2ab07d5f9f3816cbed8290577ffe40cae576acc53d82cdb",
+    "candidates": [
+      "681c091024fdabe51cd13169591c6c123c8b597cbe4acae46f084e03e8cbe47b",
+      "bdda75e7d87d92dd3e733009a40cee511b547a1a76f5b6166003a2307a5516a1"
+    ],
+    "verdict": "better",
+    "reason": "Keeps the question and lead picture and adds eight replies with solver code. The TOC label changes and two counters disappear. The bookmarklet flags one additional image it could not save."
+  },
+  {
+    "row": "22",
+    "master": "2a028b5a605220fa941b3a11ed6e804d76fd2239572d785d19b0c8e4be16df15",
+    "candidates": [
+      "14bce26d62698103c02bbffdf8faf6d176b9d0927a123abafed161ecff08a4c4",
+      "c438f450e7fe09c99bf7de28c6560a074d7f669271f64a821caaa0946d36e238"
+    ],
+    "verdict": "better",
+    "reason": "Keeps the post and replaces 64 anonymous labels with named replies. Master has ten image errors. The extension has eleven images and the bookmarklet has one."
+  }
+]
