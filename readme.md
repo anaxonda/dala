@@ -27,6 +27,8 @@ Load **web/build/extension-chromium** unpacked in Chrome, Edge or Brave. For a t
 
 Use **Current Page** for one tab or **Queue** for a book of selected tabs and pasted links. The popup uses the configured Python server when available. Without it, follow progress in the Dala tab. **Reading queue & books** opens the browser library. Signed-in pages work best when already open. A large page may need a fresh request if its cleaned capture exceeds 1.5 million characters. The popup queue and the reading queue are separate. Keep the server on loopback unless you trust and control the network and server.
 
+Sites you trust under **Sites that may use this extension** can request articles and pictures for pasted links. This includes content visible in matching open tabs and, when cookies are enabled, signed-in pages. The extension checks hostnames with Cloudflare DNS. See the [library API](docs/bundle-api.md) for limits.
+
 ### Bookmarklet and library
 
 Open [Dala on GitHub Pages](https://anaxonda.github.io/dala/) or serve **web/build/site/** over HTTPS. Each installation generates its own **Add to Dala** bookmark. On a computer drag it to your bookmarks bar. On a phone use the instructions on the page. Run the bookmark on an article. It hands the page to the extension when installed. Otherwise, it opens a Dala tab and saves the page and accessible images locally. Some sites block bookmarklets, pop-ups, or cross-origin images. A browser extension can usually capture more.

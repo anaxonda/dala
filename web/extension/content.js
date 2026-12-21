@@ -5,9 +5,22 @@ import {captureYouTubeFrames} from "../video.ts";
 import {pdfDocumentUrl} from "../pdf-source.ts";
 
 (() => {
+    if (window !== window.top) return;
     const version = browser.runtime.getManifest().version;
+    const captures = new Map();
     let sites = [];
     let marked = false;
+    async function cancelCapture(id) {
+        if (!captures.delete(id)) return;
+        try {
+            await browser.runtime.sendMessage({action: "dala-cancel-url", id});
+        } catch {
+            // The background may have shut down already.
+        }
+    }
+    function cancelCaptures() {
+        for (const id of captures.keys()) void cancelCapture(id);
+    }
     function updateMarker() {
         const allowed = approved(location, sites);
         if (allowed !== marked) {
@@ -18,6 +31,7 @@ import {pdfDocumentUrl} from "../pdf-source.ts";
             } else {
                 delete data.dalaExtension;
                 delete data.dala;
+                cancelCaptures();
             }
             marked = allowed;
         }
@@ -27,6 +41,7 @@ import {pdfDocumentUrl} from "../pdf-source.ts";
     // Check each message against the current path, including after SPA navigation.
     updateMarker();
     window.addEventListener("pageshow", updateMarker);
+    window.addEventListener("pagehide", cancelCaptures);
     window.addEventListener("popstate", updateMarker);
     window.navigation?.addEventListener("currententrychange", updateMarker);
     let changed = false;
@@ -127,9 +142,31 @@ import {pdfDocumentUrl} from "../pdf-source.ts";
     window.addEventListener("message", async event => {
         if (event.source !== window || event.origin !== location.origin) return;
         const type = event.data?.type;
-        if ((type !== "dala:ping" && type !== "dala:add") || !updateMarker()) return;
+        if (!["dala:ping", "dala:add", "dala:capture-url", "dala:cancel-url"].includes(type) || !updateMarker()) return;
         if (type === "dala:ping") {
-            window.postMessage({type: "dala:pong", version, capabilities: ["capture", "cookies", "tabs"]}, location.origin);
+            window.postMessage({type: "dala:pong", version, capabilities: ["capture", "cookies", "tabs", "capture-url"]}, location.origin);
+            return;
+        }
+        if (type === "dala:capture-url" || type === "dala:cancel-url") {
+            const {id, url} = event.data;
+            if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) return;
+            if (type === "dala:cancel-url") {
+                await cancelCapture(id);
+                return;
+            }
+            if (typeof url !== "string" || captures.has(id)) return;
+            const request = {};
+            captures.set(id, request);
+            let response;
+            try {
+                response = await browser.runtime.sendMessage({action: "dala-capture-url", id, url});
+            } catch {
+                response = {error: "blocked"};
+            }
+            if (captures.get(id) !== request || !updateMarker()) return;
+            captures.delete(id);
+            const reply = response?.capture ? {capture: response.capture} : {error: response?.error ?? "blocked"};
+            window.postMessage({type: "dala:captured-url", id, ...reply}, location.origin);
             return;
         }
         if (adding) {

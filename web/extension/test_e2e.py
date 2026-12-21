@@ -27,7 +27,7 @@ from file_browser import ChromiumDownloads
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
 PAGES_ORIGIN = "https://anaxonda.github.io"
-CAPABILITIES = ["capture", "cookies", "tabs"]
+CAPABILITIES = ["capture", "cookies", "tabs", "capture-url"]
 ARTICLE_TITLE = "An article captured by Dala"
 CAPTURED_TEXT = "This paragraph came from the rendered page."
 CAPTURED_LARGE_TEXT = "This paragraph came from the oversized rendered page."

@@ -133,13 +133,15 @@ export async function extractReddit(
   const video = webUrl(post.video_url || post.media?.reddit_video?.fallback_url, capture.url) ||
     (target?.hostname === "v.redd.it" ? target : undefined)
   const preview = webUrl(decodeEntities(post.preview_image || post.preview?.images?.[0]?.source?.url || ""), capture.url)
+  const hasSavedStory = () => target && !isRedditHost(target.hostname) &&
+    (findLinked?.(target.href) || Object.hasOwn(capture.responses ?? {}, target.href))
   let html = ""
   let linkedArticle: Extracted["linkedArticle"]
   if (post.selftext_html) html = htmlBody(post.selftext_html)
   else if (post.selftext) html = `<p>${escapeHtml(post.selftext)}</p>`
   else if (target && /\.(?:jpe?g|png|webp|gif)$/i.test(target.pathname)) {
     html = `<p><img src="${escapeHtml(target.href)}" alt="${escapeHtml(post.title)}"></p>`
-  } else if (video || (preview && !(target && !isRedditHost(target.hostname) && findLinked?.(target.href)))) {
+  } else if (video || (preview && !hasSavedStory())) {
     if (preview) html = `<p><img src="${escapeHtml(preview.href)}" alt="${escapeHtml(post.title)}"></p>`
     const link = video ?? target
     if (link) html += `<p><a href="${escapeHtml(link.href)}">${video ? "Open Reddit video" : "Open Reddit media"}</a></p>`

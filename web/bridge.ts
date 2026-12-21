@@ -120,14 +120,21 @@ interface ExtensionInfo {
 
 /** The page and the extension can start in either order. This is a setup hint only. */
 export function extensionInfo(timeoutMs = 500): Promise<ExtensionInfo | null> {
+  return probeExtension(timeoutMs)
+}
+
+function probeExtension(timeoutMs: number, signal?: AbortSignal): Promise<ExtensionInfo | null> {
   if (typeof window === 'undefined' || !/^https?:$/.test(location.protocol)) return Promise.resolve(null)
+  if (signal?.aborted) return Promise.resolve(null)
   return new Promise(resolve => {
     function finish(info: ExtensionInfo | null) {
       clearTimeout(timeout)
       clearInterval(retry)
+      signal?.removeEventListener('abort', abort)
       window.removeEventListener('message', incoming)
       resolve(info)
     }
+    const abort = () => finish(null)
     function incoming(event: MessageEvent) {
       if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'dala:pong') return
       const {version, capabilities} = event.data
@@ -139,6 +146,80 @@ export function extensionInfo(timeoutMs = 500): Promise<ExtensionInfo | null> {
     const timeout = setTimeout(() => finish(null), timeoutMs)
     const retry = setInterval(ping, 100)
     window.addEventListener('message', incoming)
+    signal?.addEventListener('abort', abort, {once:true})
     ping()
+  })
+}
+
+const extensionCaptureMessages = {
+  blocked: 'Open the page and try capturing it again.',
+  gone: 'The requested page is no longer available.',
+  login: 'Sign in on the publisher page and try again.',
+  timeout: 'The extension took too long to capture this page.',
+  unsupported: 'Capturing this URL requires a compatible Dala extension on an approved site.',
+}
+type ExtensionCaptureCode = keyof typeof extensionCaptureMessages
+
+function extensionCaptureError(code: ExtensionCaptureCode) {
+  return Object.assign(new Error(extensionCaptureMessages[code]), {code})
+}
+
+/** Capture a URL through the installed extension from an approved shell window. */
+export async function extensionCapture(
+  url: string | URL,
+  {signal, onStatus}: {signal?: AbortSignal, onStatus?: (status: 'capturing') => void} = {},
+): Promise<Capture> {
+  const abortError = () => new DOMException('Capture canceled.', 'AbortError')
+  if (signal?.aborted) throw abortError()
+  let target: URL
+  try {
+    target = new URL(url)
+  } catch {
+    throw extensionCaptureError('unsupported')
+  }
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password ||
+      typeof window === 'undefined' || window !== window.top) throw extensionCaptureError('unsupported')
+  const info = await probeExtension(500, signal)
+  if (signal?.aborted) throw abortError()
+  if (!info?.capabilities.includes('capture-url')) throw extensionCaptureError('unsupported')
+
+  onStatus?.('capturing')
+  if (signal?.aborted) throw abortError()
+  const id = crypto.getRandomValues(new Uint32Array(4)).join('-')
+  const origin = location.origin
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+      window.removeEventListener('message', incoming)
+    }
+    function cancel(error: Error) {
+      cleanup()
+      window.postMessage({type:'dala:cancel-url', id}, origin)
+      reject(error)
+    }
+    const abort = () => cancel(abortError())
+    function incoming(event: MessageEvent) {
+      if (event.source !== window || event.origin !== origin ||
+          event.data?.type !== 'dala:captured-url' || event.data.id !== id) return
+      cleanup()
+      const {capture, error} = event.data
+      if (capture && typeof capture.url === 'string') {
+        try {
+          const page = withSummary({...capture, via:'extension'})
+          resolve({...page, title:capture.title || page.title, comments:capture.comments ?? page.comments})
+        } catch {
+          reject(extensionCaptureError('blocked'))
+        }
+      } else {
+        const code = typeof error === 'string' && Object.hasOwn(extensionCaptureMessages, error)
+          ? error as ExtensionCaptureCode : 'blocked'
+        reject(extensionCaptureError(code))
+      }
+    }
+    const timer = setTimeout(() => cancel(extensionCaptureError('timeout')), 50_000)
+    window.addEventListener('message', incoming)
+    signal?.addEventListener('abort', abort, {once:true})
+    window.postMessage({type:'dala:capture-url', id, url:target.href}, origin)
   })
 }

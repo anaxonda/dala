@@ -1,3 +1,5 @@
+import {urlHandler} from "./url-background.js";
+import {captureUrl} from "./url-engine.ts";
 import {hiddenJob} from './job-host.js';
 import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
@@ -250,7 +252,12 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
     }
 
     const actions = new Set(["dala-bookmarklet", "dala-open-app", "dala-download-page", "dala-add-page"]);
+    const handleUrl = urlHandler(captureUrl);
     browser.runtime.onMessage.addListener((message, sender, respond) => {
+        if (message?.action === "dala-capture-url" || message?.action === "dala-cancel-url") {
+            handleUrl(message, sender).then(respond, () => respond({error: "unsupported"}));
+            return true;
+        }
         if (message?.action === "dala-video-frames") {
             captureOpenVideo(message.url, sender).then(images => respond({images}), () => respond({}));
             return true;

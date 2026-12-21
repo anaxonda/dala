@@ -19,7 +19,7 @@ const printDocument = await dala.printHtml(epub, 'a4', { signal })
 - Set the install link’s href to `bookmarklet(siteUrl)` with an absolute HTTP(S) shell address. Keep the supplied path, query and fragment. The receiving page must retain the added `__dala_receive` query parameter until it registers the listener.
 - Call `const stop = receive(onPage, onError, {appName: "My list"})` on shell startup. The last two arguments are optional. Pass `undefined` for an unused error callback. The publisher shows “Sending to My list…” during transfer. The default name is `epub-tools`. The callback receives one Capture and can return a promise. Save the capture before resolving. The listener acknowledges receipt and reports errors to the optional callback. Call `stop()` on teardown. A normal visit has no pending hand-off. The shell owns storage and its own success UI.
 - The saved bookmark is about 9 KB, depending on the shell and script URLs. It shows progress on the publisher and confirms success only after acknowledgement. If the publisher stays visible, **Open list** focuses the receiver or opens the shell if the receiver closed. Existing loaders get feedback when they load the updated `capture.js`. Replace the bookmark for immediate feedback and for pages that block the hosted script.
-- `extensionPresent()` synchronously checks the version marker or a legacy Dala marker. `await extensionInfo(timeoutMs = 500)` returns `{version, capabilities: ["capture", "cookies", "tabs"]}` or `null` after the timeout or in a worker. This is a setup hint. A page can imitate it. It does not grant access to cookies or tabs.
+- `extensionPresent()` synchronously checks the version marker or a legacy Dala marker. `await extensionInfo(timeoutMs = 500)` returns `{version, capabilities}` or `null` after the timeout or in a worker. Current versions advertise `capture`, `cookies`, `tabs` and `capture-url`. This is a setup hint. A page can imitate it. The extension checks its own approved-site list for each request.
 - A shell bookmark sends to that shell. Dala’s own install page keeps its extension shortcut on approved sites. When publisher CSP blocks capture.js the bookmark tries an inline copy. A blocked bookmark, popup or isolated opener can prevent transfer.
 
 ## Setup check
@@ -31,6 +31,27 @@ On approved pages the extension replies to same-window, same-origin `{type:"dala
 Open [Bookmarklet test page](https://anaxonda.github.io/dala/lib/bookmarklet-test.html) and ask the user to tap the shell bookmark there. Register `receive()` on the shell as usual. Record success only for a capture whose `url` matches the test page and whose `via` is `"bookmarklet"`. The setup page is public. Dala rejects pasting its URL with `code: "cors"` and instructions to open the page. The extension’s own toolbar adds to its own queue.
 
 New captures include `via` with the value `"paste"` from `capture()`, `"bookmarklet"` from the normal bookmark or its CSP fallback, or `"extension"` from extension capture. Older captures without this field are still accepted.
+
+## Capture a URL with the extension
+
+Call `extensionCapture(url, {signal, onStatus})` from the top-level window of an approved site. This works with an extension that advertises the `capture-url` capability. Call it when the reader chooses to capture a URL with the extension.
+
+```js
+const info = await dala.extensionInfo()
+if (info?.capabilities.includes('capture-url')) {
+  const page = await dala.extensionCapture(url, {
+    signal,
+    onStatus(status) { if (status === 'capturing') showStatus('Capturing with Dala…') }
+  })
+  await saveCapture(page)
+}
+```
+
+The extension first looks for an open tab with a matching URL, ignoring the fragment. Otherwise it makes a direct browser request using the **Use site cookies** setting. An approved site can receive signed-in content from open tabs or credentialed requests. The call opens no tabs and uses no relay. The extension validates public destinations with Cloudflare DNS, sending the hostname only. The browser resolves the hostname separately, so a DNS change or split DNS can give it a different address. Approve only sites you trust, including other pages sharing their origin. The extension accepts HTTP(S) article URLs on default ports and refuses redirects on direct requests. If the site redirects, open the destination and capture its address.
+
+Pass the complete returned Capture to `makeEpub`, including its `via: "extension"`, saved responses and available pictures. For an HN or Reddit link post the capture can include the linked article and its pictures with the discussion. If a linked article or picture is unavailable, show any omissions reported when exporting the book.
+
+Allow up to 45 seconds per capture. The extension handles up to three concurrent requests and returns `blocked` when busy. Errors have a `code` of `blocked` for a page the extension could not read, `gone` for an unavailable page, `login` when the publisher requires sign-in, `timeout` when the deadline passes, or `unsupported` for an unsupported URL or environment. Aborting the supplied signal cancels the request and rejects with an `AbortError`. Skip older extensions. For a blocked public page, the shell can try its relay next, then offer to open the page. Never send a private link to the relay. For PDFs use `fromPdf`.
 
 ## Page or dedicated module worker
 

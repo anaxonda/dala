@@ -56,7 +56,7 @@ let optionsHtml = replaceRequired(
     </section>
     <section class="row">
       <h2><label for="dala-sites">Sites that may use this extension</label></h2>
-      <p>Dala and epub-tools on anaxonda.github.io can check for this extension and ask it to save the current page.</p>
+      <p>Dala and epub-tools on anaxonda.github.io can ask this extension to capture articles and pictures. Approved sites can receive signed-in content from open tabs or when Use site cookies is enabled.</p>
       <p id="dala-sites-help">Add other sites you trust, one address per line. Include a path to limit access to that folder. Remove a line to stop sharing.</p>
       <textarea id="dala-sites" aria-describedby="dala-sites-help" rows="4" cols="44" spellcheck="false"
         placeholder="https://example.org/reading/" disabled></textarea>
