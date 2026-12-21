@@ -1,6 +1,6 @@
 # Dala for epub-tools
 
-Vendor [dala.js](https://anaxonda.github.io/dala/lib/dala.js) and [capture.js](https://anaxonda.github.io/dala/lib/capture.js) together in one directory. Pin the module’s exported Git commit and hash both files. Only the bookmark loads the second file, relative to the imported module. No build-time or runtime dependency on the Dala server is needed.
+Vendor [dala.js](https://anaxonda.github.io/dala/lib/dala.js) and [capture.js](https://anaxonda.github.io/dala/lib/capture.js) together in one directory. Pin the module’s exported Git commit and hash both files. For PDF import, pin the three additional files below from the same build. Only the bookmark loads the second file, relative to the imported module. No build-time or runtime dependency on the Dala server is needed.
 
 ```js
 import * as dala from './vendor/dala/dala.js'
@@ -44,6 +44,23 @@ Book options include `title`, `comments` (all, none or only), `hnLookup`, `archi
 For optional AI work pass `summary: {provider, model, key}` or use `summary: true` to reuse the translation service. `translation` takes the same service fields plus `targetLanguage`, optional `sourceLanguage`, `glossary`, `display` (underneath, side_by_side, popup_footnote or replace) and `scope` (article-captions, article or all-readable). Choose OpenRouter, OpenAI, Gemini or Local with its own `endpoint`. Google is a separate keyless translation choice. Pass keys per call. The bundle disables translation caching.
 
 Handle Error objects by `code` and show `message`. Codes include `cors`, `url`, `handoff`, `empty`, `content`, `rate-limit`, `key`, `credit` and `cancelled`. Individual optional resource failures can instead appear in omissions.
+
+## PDF input
+
+Vendor [pdf.min.mjs](https://anaxonda.github.io/dala/lib/pdf.min.mjs), [pdf.worker.min.mjs](https://anaxonda.github.io/dala/lib/pdf.worker.min.mjs) and [pdfjs-LICENSE.txt](https://anaxonda.github.io/dala/lib/pdfjs-LICENSE.txt) beside `dala.js`. These are Mozilla PDF.js 6.5.438 under Apache-2.0. Serve both modules with a JavaScript MIME type and permit `script-src 'self'` and `worker-src 'self'`. Dala loads them only for PDF input. Parse in the browser window so PDF.js can start its own same-origin worker. The resulting capture can be sent to a book-building worker.
+
+```js
+const capture = await dala.fromPdf(await file.arrayBuffer(), {
+  name: file.name, signal, onProgress
+})
+const { epub, omitted } = await dala.makeEpub([capture], { signal })
+```
+
+`fromPdf(bytes, {url?, name?, signal?, onProgress?} = {})` accepts an ArrayBuffer or Uint8Array and returns a Promise of one Capture. It keeps the caller's bytes intact. Pass a public HTTP(S) URL to include the original source. For a local file, keep the generated queue identifier private. Display the capture title. No PDF bytes go to the relay for a file import.
+
+For a link, use `await dala.capture(url, {fetcher, signal})` with an optional consented relay fetcher. The server must return `application/pdf`. A viewer hand-off can supply just `{url, via, pdfUrl:true}`. Pass it intact to `makeEpub` with the same fetcher or call `capture` in the window before sending it to a worker. See [viewer fallbacks](pdf-viewers.md). Use a file drop when the viewer blocks bookmarklets or a link needs private access.
+
+Limits are 50 MB directly, 10 MB through the relay, 1,000 pages and eight million text characters. Error code `pdf` includes “This PDF has no text layer.” for scans. This extracts text and links. Equations, columns, notes and tables depend on the PDF's encoding and layout. No OCR or embedded illustration extraction. [Five finished comparisons](parity-pdf.md).
 
 ## Printing under a strict content policy
 

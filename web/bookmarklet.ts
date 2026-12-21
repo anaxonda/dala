@@ -1,11 +1,12 @@
 import { verificationAdvice, verificationPending } from "./verification.ts"
 import { storyTarget } from "./linked.ts"
 import { storyTab } from "./story-tab.ts"
+import { pdfDocumentUrl } from "./pdf-source.ts"
 import type { Capture } from './types.ts'
 
 // This function is serialized as the installed bookmark. Keep its handoff
 // compatible with future capture.js releases and the existing extension bridge.
-function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, advice:string, site:string, asset?:string) {
+function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, pdf:typeof pdfDocumentUrl, advice:string, site:string, asset?:string) {
   // The publisher may block capture.js or isolate the tab from its opener.
   // Show the advice here before reserving a popup or copying any challenge.
   document.querySelector('[data-dala-check]')?.remove()
@@ -43,7 +44,7 @@ function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, 
   // Keep the first popup for the queue if only one is allowed per gesture.
   const tabName=asset?'_blank':'dala'
   try { script.dalaTab=open('',tabName) } catch { script.dalaTab=null }
-  try { script.storyPanel=offer(script.dalaTab) } catch { /* Still transfer the thread. */ }
+  try { if(!pdf(document,location.href)) script.storyPanel=offer(script.dalaTab) } catch { /* Still transfer the thread. */ }
   try {
     const held=script.dalaTab
     if(held?.location.href==='about:blank') held.document.body.textContent='Receiving…'
@@ -61,6 +62,11 @@ function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, 
       setTimeout(()=>clearInterval(ping),60000)
       listen(tab,target,async ()=>{
         clearInterval(ping)
+        const pdfUrl=pdf(document,location.href)
+        if(pdfUrl){
+          tab.postMessage({id,page:{url:pdfUrl,via:'bookmarklet',pdfUrl:true}},target)
+          return
+        }
         if(location.hostname.endsWith('.wikipedia.org') && root.querySelector('.geo-inline')){
           for(let i=0;i<20 && !root.querySelector('.wmamapbutton');i++) await new Promise(r=>setTimeout(r,150))
         }
@@ -108,7 +114,7 @@ function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, 
 
 export function bookmarklet(site:string, asset?:URL){
   const args=asset?[site,asset.href]:[new URL('.',site).href]
-  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+verificationPending.toString()+','+[verificationAdvice,...args].map(arg=>JSON.stringify(arg)).join(',')+')'
+  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+verificationPending.toString()+','+pdfDocumentUrl.toString()+','+[verificationAdvice,...args].map(arg=>JSON.stringify(arg)).join(',')+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
 }
@@ -144,11 +150,13 @@ export function receiveCapture(
     pending=undefined
     try{
       const {page}=e.data
-      if(new URL(page.url).origin!==e.origin || typeof page.html!=='string') throw Error('Invalid page capture.')
+      const address=new URL(page.url)
+      const pdf=page.pdfUrl===true && /^https?:$/.test(address.protocol) && !address.username && !address.password
+      if(!pdf && (address.origin!==e.origin || typeof page.html!=='string')) throw Error('Invalid page capture.')
       const missing=page.missing ?? e.data.missing // Existing bookmarks send this outside the page.
-      const capture:Capture={
-        url:page.url,html:page.html,images:page.images,responses:page.responses,
-        via:page.via==='extension'?'extension':'bookmarklet',
+      const via=page.via==='extension'?'extension':'bookmarklet'
+      const capture:Capture=pdf ? {url:address.href,via,pdfUrl:true} : {
+        url:page.url,html:page.html,images:page.images,responses:page.responses,via,
         missing:Number.isSafeInteger(missing) && missing>0 ? missing : 0
       }
       const story=fromOpener && typeof e.data.openStory==="string"

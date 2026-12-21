@@ -1,4 +1,4 @@
-import {relayPort, type PublicReply} from "./relay-bridge.ts"
+import {binaryDataLength, binaryLimit, relayPort, type PublicReply} from "./relay-bridge.ts"
 import {blockedResponse, RelayError, relayEligible} from "./relay.ts"
 
 interface Input {
@@ -56,17 +56,21 @@ function extensionRequest(signal: AbortSignal) {
 const connections = new WeakMap<AbortSignal, ReturnType<typeof extensionRequest>>()
 
 async function unpack(reply: PublicReply, original: URL) {
-  const {html,image,contentType,source} = reply
+  const {html,image,pdf,contentType,source} = reply
   const url = new URL(reply.finalUrl)
   if (!relayEligible(url)) throw new RelayError("unavailable")
   const headers: Record<string,string> = {"Content-Type":contentType}
   if (source === "live" || /^wayback;\d{14}$/.test(source ?? "")) headers["X-Relay-Source"] = source!
+  const binary = contentType === "application/pdf" ? pdf : image
   let body: BodyInit
   if (typeof html === "string" && html.length <= 5_000_000 && /^(?:text\/html|application\/xhtml\+xml)$/.test(contentType)) {
     body = html
-  } else if (typeof image === "string" && image.length <= 13_333_500 && /^image\/[\w.+-]+$/.test(contentType) &&
-             image.startsWith("data:"+contentType+";base64,")) {
-    body = Uint8Array.from(atob(image.slice(image.indexOf(",")+1)), char => char.charCodeAt(0))
+  } else if (typeof binary === "string" && binary.length <= binaryDataLength &&
+             (contentType === "application/pdf" || /^image\/[\w.+-]+$/.test(contentType)) &&
+             binary.startsWith("data:"+contentType+";base64,")) {
+    const bytes = atob(binary.slice(binary.indexOf(",")+1))
+    if (bytes.length > binaryLimit) throw new RelayError("unavailable")
+    body = Uint8Array.from(bytes, char => char.charCodeAt(0))
   } else throw new RelayError("unavailable")
   const response = new Response(body,{headers})
   Object.defineProperties(response, {

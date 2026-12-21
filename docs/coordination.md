@@ -1,3 +1,7 @@
+## 2026-12-21 UTC · PDF input and print verification
+
+The existing public Worker now accepts size-limited PDF documents at `7c36594`. No new resources. The live missing-session and invalid-proof guards returned 401 and 403. Positive PDF transport was exercised locally. [PDF comparison](parity-pdf.md) · [Print checks](pdf-output.md) · [Viewer restrictions](pdf-viewers.md). Five finished pairs are under `parity-out/pdf-input/`. The first trial exposed invalid XML from mathematical glyphs and split footnote numbers in the audit. Rerunning with both corrections before the final pin. Merge remains on hold.
+
 ## 2026-12-21 UTC · Browser-only features and extension fallback
 
 [Published build](https://github.com/anaxonda/dala/actions/runs/50736803640) `6ee71fee2dbf66a44a725e0928a64df4933a8306`. Both owner test directories use this commit. [Feature checks and remaining limits](parity-features.md) cover IndexedDB recovery, Chromium offscreen exports, Firefox event-page downloads, server and browser shortcuts, the separate Anthropic key, blog discovery, video sampling, print output and Smithsonian live/archive fixtures. Real publisher relay verification in headless mode remains unavailable. No merge.

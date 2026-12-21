@@ -38,6 +38,7 @@ async function readPublisher(target: URL, signal: AbortSignal, existingOnly = fa
         const final = new URL(current.url)
         if (final.origin !== target.origin || !relayEligible(final)) return
         const page = await timeLimit<any>(api.tabs.sendMessage(tab.id, {action:"dala-capture", waiting:true}, {frameId:0}),1500)
+        if (page?.pdfUrl) return // A PDF viewer cannot supply browser DOM text.
         if (page?.url === current.url && !page.verification && typeof page.html === "string" && page.html.length <= 1_500_000) {
           return {html:page.html,contentType:"text/html",finalUrl:page.url}
         }

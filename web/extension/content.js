@@ -2,6 +2,7 @@ import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {prepareMedia} from "../media.ts";
 import {captureYouTubeFrames} from "../video.ts";
+import {pdfDocumentUrl} from "../pdf-source.ts";
 
 (() => {
     const version = browser.runtime.getManifest().version;
@@ -47,6 +48,8 @@ import {captureYouTubeFrames} from "../video.ts";
         // The Substack footer hydrates after the article. A quick toolbar
         // click can otherwise lose all its portraits and counts.
         const url = location.href;
+        const pdf = pdfDocumentUrl(document, url);
+        if (pdf) return {url:pdf, via:"extension", pdfUrl:true};
         const images = videoFrames ? await captureYouTubeFrames(document, videoFrames === "periodic").catch(() => ({})) : {};
         if (location.href !== url) throw new Error("Page changed during capture");
         if (location.hostname.endsWith(".wikipedia.org") && document.querySelector(".geo-inline")) {
@@ -113,7 +116,7 @@ import {captureYouTubeFrames} from "../video.ts";
             return true;
         }
         if (message.action !== "dala-capture") return;
-        if (verificationPending(message.waiting)) {
+        if (!pdfDocumentUrl() && verificationPending(message.waiting)) {
             respond({url: location.href, verification: true});
             return;
         }
@@ -136,7 +139,7 @@ import {captureYouTubeFrames} from "../video.ts";
         adding = true;
         let ok = false;
         try {
-            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: await capturePage("current")});
+            const response = await browser.runtime.sendMessage({action: "dala-bookmarklet", capture: await capturePage("current"), sourceUrl:location.href});
             ok = response?.ok === true;
         } catch (error) {
             console.warn("Dala could not add this page", error);

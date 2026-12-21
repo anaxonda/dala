@@ -81,7 +81,7 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
     const dialog = document.createElement("dialog")
     dialog.setAttribute("aria-label", "Use the public page relay")
     const notice = document.createElement("p")
-    notice.textContent = "This link could not be read directly. The public relay receives page and image URLs it fetches, including query strings. It may ask the Internet Archive for a copy. Cloudflare checks your browser. Use the relay only for public links."
+    notice.textContent = "This link could not be read directly. The public relay receives page, PDF and image URLs it fetches, including query strings. It may ask the Internet Archive for a copy. Cloudflare checks your browser. Use the relay only for public links."
     const allow = document.createElement("button")
     allow.textContent = "Use public relay"
     const cancel = document.createElement("button")

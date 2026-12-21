@@ -34,6 +34,10 @@ await writeFile(dir+'/reader.js',readerScript)
 const lib = dir + '/lib'
 await mkdir(lib,{recursive:true})
 await copyFile(dir+'/capture.js',lib+'/capture.js')
+for(const file of ['pdf.min.mjs','pdf.worker.min.mjs']){
+  await copyFile('node_modules/pdfjs-dist/build/'+file,lib+'/'+file)
+}
+await copyFile('node_modules/pdfjs-dist/LICENSE',lib+'/pdfjs-LICENSE.txt')
 await copyFile('bookmarklet-test.html',lib+'/bookmarklet-test.html')
 async function factory(entry:string, name:string) {
   const result = await build({entryPoints:[entry], bundle:true, format:'iife', globalName:name,
@@ -65,7 +69,7 @@ export const version = ${JSON.stringify(version)};
 export function describe() {
   return {version, functions:{
     bookmarklet:["siteUrl"], receive:["onPage","onError"], afterForward:["choice"], extensionPresent:[], extensionInfo:["timeoutMs"],
-    capture:["url","fetcher","signal","onProgress"], relay:["url","turnstileSiteKey","onSource","onError"], linkedStatus:["page","captures"],
+    fromPdf:["bytes","url","name","signal","onProgress"], capture:["url","fetcher","signal","onProgress"], relay:["url","turnstileSiteKey","onSource","onError"], linkedStatus:["page","captures"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],
     printCss:["pageSize"], printHtml:["epub","pageSize","stylesheetUrl","onProgress","signal"]
@@ -77,6 +81,7 @@ function workerDom() {
   return DalaParser.createWorkerDom();
 }
 function init(runtime) {
+  const dalaPdfBase = import.meta.url;
   const {window,document,DOMParser,XMLSerializer} = runtime;
   ${await factory('library.ts','DalaEngine')}
   return DalaEngine;
@@ -84,6 +89,7 @@ function init(runtime) {
 let instance;
 function engine() { return instance ??= init(globalThis.document ? globalThis : workerDom()); }
 export const relay = (...args)=>engine().relay(...args);
+export const fromPdf = (...args)=>engine().fromPdf(...args);
 export const capture = (...args)=>engine().capture(...args);
 export const linkedStatus = (...args)=>engine().linkedStatus(...args);
 export const makeEpub = (...args)=>engine().makeEpub(...args);

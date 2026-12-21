@@ -1,4 +1,6 @@
 export interface Capture {
+  pdfUrl?: boolean
+  pdf?: Article[]
   via?: "bookmarklet" | "extension" | "paste"
   title?: string
   comments?: number

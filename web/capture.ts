@@ -3,6 +3,8 @@ import { collectHn, collectSubstack, collectYouTube } from './capture-sources.ts
 import { prepareMedia } from './media.ts'
 import { settlePage } from './capture-settle.ts'
 import { captureYouTubeFrames } from './video.ts'
+import { pdfDocumentUrl } from './pdf-source.ts'
+import type { Capture } from './types.ts'
 
 const script=document.currentScript as HTMLScriptElement | null
 if(script?.src){
@@ -24,6 +26,14 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
   const windowName=shell?'_blank':'dala'
   let tab=receiver
   const originalUrl=location.href
+  const root=document.documentElement
+  const pdfUrl=pdfDocumentUrl(document,originalUrl)
+  let page:Capture
+  if(pdfUrl){
+    page={url:pdfUrl, via:'bookmarklet', pdfUrl:true}
+    handoff()
+    return
+  }
   const videoFrames=await captureYouTubeFrames(document).catch(()=>({}))
   // Discourse recycles rows and updates the address as the reader scrolls.
   const posts=new Map<number,Element>()
@@ -35,7 +45,6 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     }
   }
   await settlePage(rememberPosts).catch(()=>{}) // Capture the current DOM if the page cannot be scrolled.
-  const root=document.documentElement
   const clone=root.cloneNode(true) as HTMLElement
   clone.querySelector("[data-dala-open]")?.remove()
   if(posts.size>clone.querySelectorAll('.topic-post .cooked').length){
@@ -149,7 +158,8 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     if(!images[src] && images[fallback]) images[src]=images[fallback]
     if(!images[src]) missing++
   }
-  const page={url:originalUrl,html:clone.outerHTML,responses,images,missing}
+  page={url:originalUrl,html:clone.outerHTML,responses,images,missing}
+  handoff()
 
   function send(targetTab:Window) {
     let sent=false
@@ -206,16 +216,18 @@ async function capture(target:URL,shell:boolean,receiver?:Window|null,panel?:HTM
     if(tab) send(tab)
     return Boolean(tab)
   }
-  if(tab && !tab.closed) send(tab)
-  else {
-    const button=document.createElement('button')
-    const label=shell?'Add to epub-tools':'Add to Dala'
-    button.textContent=label
-    button.style.cssText='all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px 16px;border-radius:8px;background:#116451;color:white;cursor:pointer;font:bold 16px system-ui'
-    button.onclick=()=>{
-      if(open()) button.remove()
-      else button.textContent='Allow pop-ups · '+label
+  function handoff(){
+    if(tab && !tab.closed) send(tab)
+    else {
+      const button=document.createElement('button')
+      const label=shell?'Add to epub-tools':'Add to Dala'
+      button.textContent=label
+      button.style.cssText='all:initial;position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px 16px;border-radius:8px;background:#116451;color:white;cursor:pointer;font:bold 16px system-ui'
+      button.onclick=()=>{
+        if(open()) button.remove()
+        else button.textContent='Allow pop-ups · '+label
+      }
+      root.append(button)
     }
-    root.append(button)
   }
 }

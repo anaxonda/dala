@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src https: http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src https: http://localhost:* http://127.0.0.1:*; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Dala · Reading queue</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="app.js"></script>
@@ -82,8 +82,8 @@
 <h2>My books</h2>
 <ul id="books"></ul>
 <button class="secondary" id="export">Download all</button>
-<button class="secondary" id="open">Open file</button>
-<input type="file" id="file" accept=".zip,.epub,.dala" hidden>
+<button class="secondary" id="open">Open PDF or book</button>
+<input type="file" id="file" accept=".zip,.epub,.dala,.pdf" hidden>
 </section>
 <section id="install">
 <h2>Set up Add to Dala</h2>

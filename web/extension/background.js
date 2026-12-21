@@ -3,6 +3,7 @@ import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
 import {youtubeFrames, youtubeVideoId} from "../video.ts";
+import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
 
 (() => {
     const capturePrefix = "dalaCapture:";
@@ -26,9 +27,14 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
             ...(frames.length && {images: Object.fromEntries(frames.map(({src, data}) => [src, data]))})};
     }
 
+    function pdfCapture(url) {
+        return {url:articleUrl(url), via:"extension", pdfUrl:true};
+    }
+
     function isPage(url) {
         try {
-            return ["https:", "http:"].includes(new URL(url).protocol);
+            const parsed = new URL(url);
+            return ["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password;
         } catch {
             return false;
         }
@@ -52,6 +58,8 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
     // here and contact the same tab again, without refreshing or solving it.
     async function captureTab(tab, videoFrames = false) {
         if (!isPage(tab?.url)) return null;
+        // Native viewer documents can block injection even for public links.
+        if (isPdfUrl(tab.url)) return pdfCapture(tab.url);
         const deadline = Date.now() + 20_000;
         let waiting = false;
         do {
@@ -70,6 +78,10 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
     async function readTab(tab, waiting, videoFrames) {
         try {
             const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture", waiting, videoFrames}, {frameId: 0});
+            if (captured?.pdfUrl && isPage(captured.url)) {
+                const current = await browser.tabs.get(tab.id);
+                if (articleUrl(current?.url) === articleUrl(tab.url)) return pdfCapture(captured.url);
+            }
             if (articleUrl(captured?.url) === articleUrl(tab.url)) {
                 return captured.verification ? {verification: true} : localCapture(tab.url, captured.html, captured.images);
             }
@@ -79,6 +91,8 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
         }
         try {
             if (globalThis.chrome?.scripting) {
+                const [pdf] = await chrome.scripting.executeScript({target:{tabId:tab.id}, func:pdfDocumentUrl});
+                if (isPage(pdf?.result)) return pdfCapture(pdf.result);
                 const [check] = await chrome.scripting.executeScript({
                     target: {tabId: tab.id}, func: verificationPending, args: [waiting]
                 });
@@ -89,6 +103,8 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
                 });
                 if (articleUrl(result?.result[0]) === articleUrl(tab.url)) return localCapture(tab.url, result.result[1]);
             } else {
+                const [pdf] = await browser.tabs.executeScript(tab.id, {code:`(${pdfDocumentUrl.toString()})()`});
+                if (isPage(pdf)) return pdfCapture(pdf);
                 const [pending] = await browser.tabs.executeScript(tab.id, {
                     code: `(${verificationPending.toString()})(${waiting})`
                 });
@@ -153,11 +169,15 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
             const videoFrames = mode === "download" && options.thumbnails && !options.noImages &&
                 !options.commentsOnly && remainingImages > 0 && Boolean(youtubeVideoId(new URL(url)));
             const provided = captured?.url === url ? captured : null;
+            if (isPdfUrl(url) || provided?.pdfUrl === true) {
+                captures.push(pdfCapture(url));
+                continue;
+            }
             const page = provided && !videoFrames ? localCapture(url, provided.html, provided.images)
                 : await captureTab(tab, videoFrames);
             // Discard an automatically filled check-page title, never a custom one.
             if (page?.recovered && !bundle && title === tab.title) title = "";
-            if (page?.verification) {
+            if (page?.verification || page?.pdfUrl) {
                 captures.push(page);
             } else {
                 const html = page?.html ?? provided?.html;
@@ -175,14 +195,16 @@ import {youtubeFrames, youtubeVideoId} from "../video.ts";
 
     async function handle(message, sender) {
         if (message.action === "dala-bookmarklet") {
-            const {url, html, images} = message.capture || {};
-            // Page messages may request a capture of their own document only.
-            if (sender.frameId !== 0 || sender.url !== url || !isPage(url)) {
+            const {url, html, images, pdfUrl} = message.capture || {};
+            // The content script identifies both its own document and the PDF
+            // embedded by that document. Ordinary captures must match the tab.
+            const source = pdfUrl === true ? message.sourceUrl : url;
+            if (sender.frameId !== 0 || sender.url !== source || !isPage(source) || !isPage(url)) {
                 throw new Error("Dala can only add the current web page.");
             }
             const {dalaSites} = await browser.storage.local.get("dalaSites");
-            if (!approved(new URL(url), dalaSites)) throw new Error("This site is not on your list.");
-            await openApp("add", localCapture(url, html, images));
+            if (!approved(new URL(source), dalaSites)) throw new Error("This site is not on your list.");
+            await openApp("add", pdfUrl === true ? pdfCapture(url) : localCapture(url, html, images));
             return;
         }
         if (![browser.runtime.getURL("launch.html"), browser.runtime.getURL("popup.html")].includes(sender.url)) {

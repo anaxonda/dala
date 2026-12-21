@@ -73,7 +73,7 @@ function articleMetadata(article: Article, savedAt: string): string {
       article.publicationDate && `<strong>Date:</strong> ${xml(article.publicationDate)}`,
     ].filter(Boolean).join(' | ')
     return `<div class="post-meta">
-      <p><strong>Source:</strong> <a href="${xml(hn.href)}">${xml(article.siteName || hn.hostname)}</a></p>
+      ${hn.hostname==='local.invalid'?'':`<p><strong>Source:</strong> <a href="${xml(hn.href)}">${xml(article.siteName || hn.hostname)}</a></p>`}
       ${details ? '<p>'+details+'</p>' : ''}${saved}
     </div><hr/>`
   }
@@ -163,12 +163,21 @@ export async function makeBook(
       : ''
     const content = new XMLSerializer().serializeToString(body)
     const chapterLanguage = preferredLanguage ?? article.language ?? 'en'
-    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}<p><a href="${xml(article.url)}">Source</a></p>`,chapterLanguage))
+    const source=new URL(article.url).hostname==='local.invalid'?'':`<p><a href="${xml(article.url)}">Source</a></p>`
+    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}${source}`,chapterLanguage))
     manifest += `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`
     spine += `<itemref idref="${id}"/>`
     return chapterMissing
   }
 
+  // PDF contents and note references may point forward across spine items.
+  const pdfAnchors=new Map<string,Map<string,string>>()
+  for(const [i,{page,article}] of chapters.entries()){
+    if(!page.pdf) continue
+    const anchors=pdfAnchors.get(page.url) ?? new Map<string,string>()
+    for(const [,id] of article.html.matchAll(/\bid="(pdf-[\w-]+)"/g)) anchors.set(id,'c'+i+'.xhtml')
+    pdfAnchors.set(page.url,anchors)
+  }
   for (const [i,{article,page}] of chapters.entries()) {
     const fragment = sanitizeFragment(article.html, {
       FORBID_TAGS:['svg','math','style','form','input','button','audio','video','source','track','link','meta','base'],
@@ -193,7 +202,7 @@ export async function makeBook(
       })
     }
     const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:articleMetadata(article,savedAt)}
-    const chapterFilesByAnchor = new Map<string, string>()
+    const chapterFilesByAnchor = pdfAnchors.get(page.url) ?? new Map<string, string>()
     for (const chapter of [main, ...discussions]) {
       for (const element of chapter.body.querySelectorAll('[id]')) {
         if (!chapterFilesByAnchor.has(element.id)) chapterFilesByAnchor.set(element.id, chapter.id+'.xhtml')
@@ -242,7 +251,7 @@ export async function makeBook(
   for (const { article } of chapters) {
     for (const value of [article.url, article.linkedArticle?.url ?? article.missingLinkedArticle]) {
       const source = webUrl(value,article.url)
-      if (source) sources.add(source.href)
+      if (source && source.hostname!=="local.invalid") sources.add(source.href)
     }
   }
   zip.file('book.opf',`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">

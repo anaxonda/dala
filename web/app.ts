@@ -1,3 +1,5 @@
+import {fromPdf,isPdf,readPdf} from './pdf.ts'
+import {isPdfUrl} from './pdf-source.ts'
 import { hiddenJob, host, extensionStorage } from './job-client.ts'
 import { draft, drafts, checkpoint, discard, restore, snapshot, savedImage, part, storePart, type Draft } from './jobs.ts'
 import {verificationAdvice} from "./verification.ts"
@@ -98,7 +100,7 @@ function omission(count:number) {
   return count===1 ? '1 image left out' : count+' images left out'
 }
 function needsCapture(page:Queued) {
-  return !page.html && !page.article
+  return !page.html && !page.article && !page.pdf?.length
 }
 function renderSelection() {
   const count=queue.filter(page=>selected.has(page.url)).length
@@ -117,6 +119,10 @@ function render() {
     link.target='_blank'
     link.rel='noopener noreferrer'
     link.textContent=page.url
+    if(page.pdf && new URL(page.url).hostname==='local.invalid'){
+      link.removeAttribute('href')
+      link.textContent=page.title || 'PDF'
+    }
     const state=document.createElement('span')
     state.className='queue-state'
     state.textContent=needsCapture(page)?'Open to add':'Ready'
@@ -195,8 +201,11 @@ function render() {
 }
 async function add(page:Queued) {
   if (!/^https?:\/\//i.test(page.url)) throw Error('Use an HTTP or HTTPS page.')
+  if(page.pdfUrl && !page.pdf && page.via==='bookmarklet'){
+    Object.assign(page,await prepareLink(page.url),{via:'bookmarklet'})
+  }
   const i=queue.findIndex(p=>p.url===page.url)
-  if(i>=0 && !page.html && !page.article && (queue[i].html || queue[i].article)) return queue.length
+  if(i>=0 && needsCapture(page) && !needsCapture(queue[i])) return queue.length
   if(!extension && page.html && page.images){
     // Sidebars and tracking pixels can fail to load without affecting the book.
     // Count only images in the article that the writer will receive.
@@ -241,9 +250,14 @@ async function prepareLink(href:string):Promise<Queued> {
   if(isSetupPage(url)) throw Error(setupAdvice)
   const page:Queued={url:href,via:'paste'}
   if(extension || (url.hostname==='news.ycombinator.com' && /^\/item\/?$/.test(url.pathname))){
+    let documentResponse:Response|undefined
     try {
       page.article=await extract(page,async target=>{
         const response=await network(target)
+        if(target===href && response.ok && isPdf(response)){
+          documentResponse=response
+          throw Error('PDF')
+        }
         if(response.ok && new URL(target).hostname==='hn.algolia.com'){
           page.responses={[target]:await response.clone().text()}
         }
@@ -251,6 +265,7 @@ async function prepareLink(href:string):Promise<Queued> {
       })
     }
     catch { /* Keep a checklist entry so the user can add the rendered page. */ }
+    if(documentResponse) return readPdf(documentResponse,{url:href,signal:controller?.signal})
   } else if (/^[\w-]+\.wikipedia\.org$/.test(url.hostname) && url.pathname.startsWith('/wiki/')){
     try {
       const res=await network(url.origin+'/api/rest_v1/page/html/'+url.pathname.slice(6))
@@ -262,6 +277,7 @@ async function prepareLink(href:string):Promise<Queued> {
   if (!extension && needsCapture(page) && (url.protocol === 'https:' || await publicFetcher) && url.hostname !== 'news.ycombinator.com') {
     try {
       const response = await network(href)
+      if(response.ok && isPdf(response)) return readPdf(response,{url:href,signal:controller?.signal})
       if (response.ok && /^(?:text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get('content-type') ?? '')) {
         page.html = await response.text()
         page.finalUrl = response.url || href
@@ -510,6 +526,35 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
         checkJob()
         if(result?.images) page.images={...page.images,...result.images}
       }
+      if(!page.pdf && !page.html && (page.pdfUrl || isPdfUrl(page.url))){
+        const saved=job && await part<Capture>(job.id,'pdf:'+i)
+        const pdf=saved || await prepareLink(page.url)
+        if(!pdf.pdf && needsCapture(pdf)) throw Error('Save the PDF and open the file in Dala.')
+        if(job && !saved) await storePart(job.id,'pdf:'+i,pdf)
+        Object.assign(page,pdf,{via:page.via})
+      }
+      if(page.pdf?.length){
+        for(const [index,source] of page.pdf.entries()){
+          checkJob()
+          let article=source
+          try {
+            if(!original && options.summary){
+              const key='summary:'+i+':pdf:'+index
+              const saved=job && await part<Article>(job.id,key)
+              article=saved || await summarize(article,options.translation,controller?.signal)
+              if(job && !saved) await storePart(job.id,key,article)
+            }
+            if(translateBook) article=await translate(article,options.translation,controller?.signal)
+          }catch(error){
+            checkJob()
+            originalPages=pages
+            $('original').hidden=false
+            throw error
+          }
+          chapters.push({article,page})
+        }
+        continue
+      }
       // HN's CSP can leave the bookmarklet with only the displayed thread.
       // Its public API can still provide structured replies from the site.
       const hn=new URL(page.url).hostname==='news.ycombinator.com'
@@ -564,7 +609,7 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
   $('finish').hidden=true
   $('retry').hidden=!retryPages.length
   if(!chapters.length) throw Error('No pages could be saved. Open them and use Add to Dala, then retry.')
-  const title=$('title').value.trim() || (chapters.length===1?chapters[0].article.title:'Dala reading list')
+  const title=$('title').value.trim() || (pages.length===1 && pages[0].pdf && pages[0].title) || (chapters.length===1?chapters[0].article.title:'Dala reading list')
   status('Making your book…')
   advance(pages.length,pages.length+1)
   const lang=translateBook && options.translation.display==='replace'?options.translation.language:undefined
@@ -607,6 +652,12 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
 }
 
 async function openFile(file:File) {
+  if(file.type==='application/pdf' || /\.pdf$/i.test(file.name)){
+    if(file.size>50_000_000) throw Error('Choose a PDF up to 50 MB.')
+    const count=await add(await fromPdf(await file.arrayBuffer(),{name:file.name,onProgress:(_,__,message)=>status(message)}))
+    status('PDF added ✓ ('+count+' in queue)')
+    return
+  }
   if(/\.dala$/i.test(file.name)){
     const invalid=()=>Error('This .dala file is invalid. Save the page again from the article tab.')
     const record=(value:unknown):value is Record<string,unknown>=>
@@ -630,6 +681,11 @@ async function openFile(file:File) {
     }
     let capture:unknown
     try { capture=JSON.parse(await file.text()) } catch { throw invalid() }
+    if(record(capture) && isWebUrl(capture.url) && capture.pdfUrl===true){
+      await add({url:capture.url,pdfUrl:true,via:'bookmarklet'})
+      status('PDF link added.')
+      return
+    }
     if(!record(capture) || !isWebUrl(capture.url) || typeof capture.html!=='string' || !capture.html.trim()) throw invalid()
     const count=await add({
       url:capture.url,html:capture.html,images:captureMap(capture.images,true) ?? {},

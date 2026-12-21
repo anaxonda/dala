@@ -1,3 +1,5 @@
+import {fromPdf,isPdf,readPdf} from './pdf.ts'
+export {fromPdf}
 // The public module creates this engine lazily, with a private DOM in workers.
 import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import { withSummary } from "./capture-summary.ts"
@@ -97,6 +99,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       const api = item && /^\d+$/.test(item) ? "https://hn.algolia.com/api/v1/items/" + item : undefined
       const response = await get(api ?? url.href)
       if (!response.ok) throw Error()
+      if(isPdf(response)) return await readPdf(response,{...job,url:url.href})
       const body = await response.text()
       if (!body.trim()) throw Error()
       job.onProgress?.(1, 1, "Page added")
@@ -104,7 +107,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
     } catch (error) {
       check(job)
       if (error instanceof Error && "code" in error && typeof error.code === "string" &&
-          (error.code === "rate-limit" || error.code.startsWith("relay-"))) throw error
+          (error.code === "pdf" || error.code === "rate-limit" || error.code.startsWith("relay-"))) throw error
       throw failure("cors", "This page could not be read here. Open it and use the bookmark or the Dala extension.")
     }
   })
@@ -147,28 +150,34 @@ export async function makeEpub(captures: Capture[], options: Options = {}) {
       let linked:Capture|undefined
       options.onProgress?.(index, total, "Reading " + page.url)
       check(options)
-      let article: Article
+      let articles: Article[]
       try {
         if (isSetupPage(source(page.url)) && (!page.html || page.via === "paste")) throw failure("cors", setupAdvice)
-        article = await extractWithContent(page, {...content,findLinked:queue.find,onLinked:item=>{linked=item}}, get)
+        if(page.pdfUrl && !page.pdf) Object.assign(page,await capture(page.url,options),{via:page.via})
+        articles = page.pdf?.length ? page.pdf : [
+          await extractWithContent(page, {...content,findLinked:queue.find,onLinked:item=>{linked=item}}, get)
+        ]
       } catch (error) {
         check(options)
         if (pages.length === 1) throw error
         omitted.push({url:page.url, what:"page", why:error instanceof Error ? error.message : "Could not read this page."})
         continue
       }
-      if (article.missingLinkedArticle) omitted.push({
-        url:article.missingLinkedArticle, what:"article", why:"The article wasn’t added. Open it and tap the bookmarklet there. Then make the book again.",
-      })
-      if (summary) article = await summarize(article, service(summary), options.signal)
-      if (translation) article = await translate(article, translation, options.signal)
-      chapters.push({article, page:queue.attach(page,linked)})
+      for(let article of articles){
+        check(options)
+        if (article.missingLinkedArticle) omitted.push({
+          url:article.missingLinkedArticle, what:"article", why:"The article wasn’t added. Open it and tap the bookmarklet there. Then make the book again.",
+        })
+        if (summary) article = await summarize(article, service(summary), options.signal)
+        if (translation) article = await translate(article, translation, options.signal)
+        chapters.push({article, page:queue.attach(page,linked)})
+      }
     }
     chapters.sort(queue.compare)
     if (!chapters.length) throw failure("empty", "No readable pages were found.")
     options.onProgress?.(total - 1, total, "Making the book")
     check(options)
-    const title = options.title?.trim() || (chapters.length === 1 ? chapters[0].article.title : "Reading list")
+    const title = options.title?.trim() || (pages.length===1 && pages[0].pdf && pages[0].title) || (chapters.length === 1 ? chapters[0].article.title : "Reading list")
     const result = await makeBook(title, chapters, get, translation?.display === "replace" ? translation.language : undefined, {
       noImages:options.images === "none", imagePreset:options.images === "none" ? undefined : options.images ?? "balanced",
       grayscale:options.grayscale,
