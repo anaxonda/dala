@@ -88,7 +88,7 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
             outfile: fileURLToPath(new URL("content.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
-        cp(site, new URL("app/", output), {recursive: true, filter: source => !source.endsWith("/lib")}),
+        cp(site, new URL("app/", output), {recursive: true, filter: source => !source.endsWith("/lib") && !source.endsWith("/relay-config.js")}),
         build({
             entryPoints: [fileURLToPath(new URL("background.js", shared))],
             outfile: fileURLToPath(new URL("engine-bridge.js", output)),
@@ -118,7 +118,7 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
 
     const index = new URL("app/index.html", output);
     const html = await readFile(index, "utf8");
-    await writeFile(index, html.replace(/connect-src[^;"]*/, "connect-src 'self' http: https:"));
+    await writeFile(index, html.replaceAll(" https://challenges.cloudflare.com", "").replace(/connect-src[^;"]*/, "connect-src 'self' http: https:"));
 
     const manifest = JSON.parse(await readFile(new URL("manifest.json", source), "utf8"));
     if (testBuild) {

@@ -52,12 +52,14 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
     if (redirected) return readSaved(redirected)
     if (article.html) return article
   }
-  const article = await extractSource(capture, fetcher, linked, options)
+  const finalUrl = webUrl(capture.finalUrl, capture.url)
+  const page = finalUrl && capture.html ? {...capture, url:finalUrl.href} : capture
+  const article = await extractSource(page, fetcher, linked, options)
   if (/^(?:attention required!.*cloudflare|sorry, you have been blocked|access denied)/i.test(article.title)) {
     throw new Error("The site blocked access. Open the article and add it after it loads.")
   }
   if (!article.html) throw new Error("No readable content found on this page.")
-  return article
+  return {...article, url:capture.url}
 }
 
 async function extractSource(
@@ -89,7 +91,17 @@ async function extractSource(
   else if (isSubstack(capture, document)) article = await extractSubstack(capture, document, fetcher, noComments)
 
   if (!article?.html && !document) {
-    const html = await readResponse(capture, source.href, fetcher)
+    let destination: string | undefined
+    const get = fetcher && (async (url: string) => {
+      const response = await fetcher(url)
+      destination = response.url
+      return response
+    })
+    const html = await readResponse(capture, source.href, get)
+    const final = destination && webUrl(destination, source.href)
+    if (html && final && final.href !== source.href) {
+      return extractSource({...capture, url:final.href, html}, fetcher, linked, {forum, noComments, findLinked})
+    }
     if (!html && capture.via === "extension" && !document) {
       throw Error(verificationAdvice)
     }

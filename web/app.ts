@@ -12,6 +12,7 @@ import { discoverFeedLinks, extractWithContent } from './content.ts'
 import { printBook } from './output.ts'
 import { optionsForm } from './options.ts'
 import { summarize, translate } from './translate.ts'
+import { relay } from "./relay.ts"
 import type { Capture, Article } from './types.ts'
 
 const $ = (id:string)=>document.getElementById(id) as HTMLInputElement
@@ -19,12 +20,29 @@ const status = (s:string)=>{ $('status').textContent=s }
 const params = new URLSearchParams(location.search)
 const extension = /^(moz|chrome)-extension:$/.test(location.protocol)
 const form=optionsForm(extension,status)
+const publicSite = location.origin === 'https://anaxonda.github.io' && /^\/dala(?:\/|$)/.test(location.pathname)
+const archiveDates = new Set<string>()
+const publicFetcher = publicSite ? import('./relay-config.js').then(({relayConfig}) => {
+  if (!relayConfig.url || !relayConfig.turnstileSiteKey) return
+  return relay({...relayConfig, onSource: ({timestamp}) => {
+    const date = timestamp.slice(0,4)+'-'+timestamp.slice(4,6)+'-'+timestamp.slice(6,8)+' '+timestamp.slice(8,10)+':'+timestamp.slice(10,12)+' UTC'
+    archiveDates.add(date)
+    $('relay-source').textContent = 'Wayback Machine snapshot · '+[...archiveDates].join(', ')
+    $('relay-source').hidden = false
+  }, onError: error => {
+    if (error.code === 'relay-unavailable') return
+    $('relay-error').textContent = error.message
+    $('relay-error').hidden = false
+  }})
+}).catch(() => undefined) : Promise.resolve(undefined)
 const network = async (url:string)=>{
   checkJob()
   if (!/^https?:\/\//i.test(url)) throw Error('Only web links are supported.')
   const timeout=AbortSignal.timeout(20000)
   const signal=controller?AbortSignal.any([controller.signal,timeout]):timeout
-  const response=await fetch(url,{credentials:extension && $('includeCookies').checked?'include':'omit',signal,referrerPolicy:'no-referrer'})
+  const fallback=await publicFetcher
+  const response=fallback ? await fallback(url,{signal:controller?.signal}) :
+    await fetch(url,{credentials:extension && $('includeCookies').checked?'include':'omit',signal,referrerPolicy:'no-referrer'})
   if(extension && $('openBlocked').checked && [401,403].includes(response.status) &&
      (queue.some(page=>page.url===url) || $('links').value.split(/\s+/).includes(url))){
     const api=(globalThis as any).browser ?? (globalThis as any).chrome
@@ -215,10 +233,10 @@ async function prepareLink(href:string):Promise<Queued> {
   }
   // Some publishers allow direct, signed-out reading from other sites.
   // Never use an opaque response or treat an HTTP error page as an article.
-  if (!extension && needsCapture(page) && url.protocol === 'https:' && url.hostname !== 'news.ycombinator.com') {
+  if (!extension && needsCapture(page) && (url.protocol === 'https:' || await publicFetcher) && url.hostname !== 'news.ycombinator.com') {
     try {
       const response = await network(href)
-      if (response.ok && /^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
+      if (response.ok && /^(?:text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get('content-type') ?? '')) {
         page.html = await response.text()
         page.finalUrl = response.url || href
       }
@@ -348,6 +366,8 @@ async function queueAction(run:()=>Promise<void>) {
   if(controller) return
   controller=new AbortController()
   finishing=false
+  archiveDates.clear()
+  $('relay-source').hidden=$('relay-error').hidden=true
   $('add').disabled=$('download').disabled=$('links').readOnly=true
   $('queue').setAttribute('aria-busy','true')
   $('cancel').hidden=progress.hidden=false
@@ -393,7 +413,7 @@ async function convert(pages:Queued[],original=false) {
       const target=page.article?.linkedArticle?.url
       const reuse=page.article && !customize && !(target && links.find(target))
       const source=reuse?page.article!:
-        await extractWithContent(page,{...options,findLinked:links.find,onLinked:item=>{linked=item}},extension || customize || hn || !page.html?network:undefined)
+        await extractWithContent(page,{...options,findLinked:links.find,onLinked:item=>{linked=item}},extension || customize || hn || !page.html || (page.via==='paste' && await publicFetcher)?network:undefined)
       checkJob()
       let article=source
       if(!original && (options.summary || translateBook)){
@@ -436,7 +456,7 @@ async function convert(pages:Queued[],original=false) {
   const images=async(url:string)=>{
     const {hostname,protocol}=new URL(url)
     if(limited.has(hostname)) throw Error('Image host asked us to wait.')
-    if(!extension && protocol!=='https:'){
+    if(!extension && protocol!=='https:' && !await publicFetcher){
       throw Error('Image unavailable in this capture.')
     }
     const response=await network(url)

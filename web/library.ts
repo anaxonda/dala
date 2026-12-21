@@ -9,6 +9,8 @@ import type { Article, Capture, Fetcher } from "./types.ts"
 
 import { linkedQueue } from "./linked.ts"
 export { linkedStatus } from "./linked.ts"
+import { isRelayFetcher } from "./relay.ts"
+export { relay } from "./relay.ts"
 export { printCss } from "./output.ts"
 
 interface Job {
@@ -72,7 +74,9 @@ function network(job: Job): Fetcher {
     if (limited.has(url.host)) throw tooMany()
     const timeout = AbortSignal.timeout(20000)
     const signal = job.signal ? AbortSignal.any([job.signal, timeout]) : timeout
-    const response = await (job.fetcher ?? fetch)(url.href, {signal, credentials:"omit", referrerPolicy:"no-referrer"})
+    const response = await (job.fetcher ?? fetch)(url.href, {
+      signal: job.fetcher && isRelayFetcher(job.fetcher) ? job.signal : signal, credentials:"omit", referrerPolicy:"no-referrer",
+    })
     if (response.status === 429) {
       limited.add(url.host)
       throw tooMany()
@@ -99,7 +103,8 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       return withSummary({url:url.href, via:"paste", ...(api ? {responses:{[api]:body}} : {html:body, finalUrl:response.url || url.href})})
     } catch (error) {
       check(job)
-      if (error instanceof Error && "code" in error && error.code === "rate-limit") throw error
+      if (error instanceof Error && "code" in error && typeof error.code === "string" &&
+          (error.code === "rate-limit" || error.code.startsWith("relay-"))) throw error
       throw failure("cors", "This page could not be read here. Open it and use the bookmark or the Dala extension.")
     }
   })

@@ -125,3 +125,22 @@ Run `node mobile-handoff-test.mjs` and `node mobile-handoff-test.mjs webkit` in 
 In Settings → Bookmarklet, label the choice **After adding a page**. Call `dala.afterForward()` to initialize it. The default is `"close"` (Close the extra tab). Call `dala.afterForward("keep")` for Keep it open or `dala.afterForward("close")` to restore the default. The shell origin stores the value in localStorage under `dala.afterForward`. Existing `receive(onPage, onError?)` calls work unchanged.
 
 Only a receiver opened by the sending publisher can close after another same-origin, same-path tab confirms it accepted the page. It displays “Added to your open list ✓” first. An ordinary shell tab and a receiver that holds the only queue stay open.
+
+## Public URL relay
+
+Dala’s public queue tries anonymous direct browser requests first. If a public page or picture is blocked, the queue asks whether to use its optional relay. After you agree, Cloudflare verifies your browser. The relay receives the URLs it fetches, including query strings, and may ask the Internet Archive for a snapshot. Dala displays the snapshot timestamp in UTC when it uses one. The queue shows a message if the relay reaches its daily limit. You can skip verification and capture an open page with Add to Dala.
+
+An approved site with its own relay endpoint and Turnstile site key can use the same browser-window fetcher. Share one instance across capture and export to reuse its short-lived session.
+
+```js
+const fetcher = dala.relay({
+  url: relayUrl,
+  turnstileSiteKey,
+  onSource({url, finalUrl, timestamp}) { showSnapshotDate(url, timestamp) },
+  onError(error) { showRelayMessage(error.message) }
+})
+const page = await dala.capture(url, {fetcher, signal})
+const {epub, omitted} = await dala.makeEpub([page], {fetcher, signal})
+```
+
+The callback timestamp uses the Wayback `YYYYMMDDhhmmss` format in UTC. The fetcher exposes the destination in `Response.url` for resolving relative links. Allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`, plus the relay and publishers in `connect-src`. [Cloudflare Turnstile CSP requirements](https://developers.cloudflare.com/turnstile/reference/content-security-policy/) Pass the job’s signal to let the user cancel the prompt or in-flight request. Public requests omit cookies and referrers. HN’s public API stays direct. The fetcher skips relaying local addresses and URLs that contain common credential parameters. Translation and summary requests go through their configured providers.

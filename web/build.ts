@@ -6,7 +6,8 @@ import { readerHtml } from './vendor/bitextual.js'
 
 const dir = 'build/site'
 await mkdir(dir,{recursive:true})
-await build({entryPoints:['app.ts','capture.ts'], bundle:true, outdir:dir, target:'es2022', minify:true})
+await build({entryPoints:['app.ts','capture.ts'], bundle:true, external:['./relay-config.js'], outdir:dir, target:'es2022', minify:true})
+await build({entryPoints:['relay-config.ts'], format:'esm', outdir:dir, target:'es2022', minify:true})
 await copyFile('style.css',dir+'/style.css')
 for (const file of ['bitextual.js','bitextual.js.LEGAL.txt']) await copyFile('vendor/'+file,dir+'/'+file)
 
@@ -45,7 +46,7 @@ export const version = ${JSON.stringify(version)};
 export function describe() {
   return {version, functions:{
     bookmarklet:["siteUrl"], receive:["onPage","onError"], afterForward:["choice"], extensionPresent:[], extensionInfo:["timeoutMs"],
-    capture:["url","fetcher","signal","onProgress"], linkedStatus:["page","captures"],
+    capture:["url","fetcher","signal","onProgress"], relay:["url","turnstileSiteKey","onSource","onError"], linkedStatus:["page","captures"],
     makeEpub:["captures","title","comments","hnLookup","archive","summary","images","grayscale",
       "thumbnails","dates","forum","translation","fetcher","signal","onProgress"],
     printCss:["pageSize"], printHtml:["epub","pageSize","stylesheetUrl","onProgress","signal"]
@@ -63,6 +64,7 @@ function init(runtime) {
 }
 let instance;
 function engine() { return instance ??= init(globalThis.document ? globalThis : workerDom()); }
+export const relay = (...args)=>engine().relay(...args);
 export const capture = (...args)=>engine().capture(...args);
 export const linkedStatus = (...args)=>engine().linkedStatus(...args);
 export const makeEpub = (...args)=>engine().makeEpub(...args);
