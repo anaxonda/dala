@@ -46,6 +46,9 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
       setTimeout(()=>clearInterval(ping),60000)
       listen(tab,target,async ()=>{
         clearInterval(ping)
+        if(location.hostname.endsWith('.wikipedia.org') && root.querySelector('.geo-inline')){
+          for(let i=0;i<20 && !root.querySelector('.wmamapbutton');i++) await new Promise(r=>setTimeout(r,150))
+        }
         const clone=root.cloneNode(true) as Element
         clone.querySelectorAll('input,textarea,script,iframe,[data-dala-open]').forEach(node=>node.remove())
         // When external scripts are blocked the receiver cannot refetch even

@@ -48,7 +48,7 @@ export function takeContributors(doc: Document, url: string): Contributor[] {
     for (const group of doc.querySelectorAll("article .author-mini-bio")) {
       const link = Array.from(group.querySelectorAll("a[href*='/author/']"))
         .find(link => plainText(link)) ?? null
-      collect(group, link, "end", plainText(link?.nextElementSibling), group.querySelector("[itemprop='description']"))
+      collect(group, link, "end", plainText(group.querySelector("span.italic") ?? link?.nextElementSibling), group.querySelector("[itemprop='description']"))
       group.remove()
     }
   } else if (host === "blog.cloudflare.com") {

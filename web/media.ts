@@ -18,7 +18,7 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
   function imageUrl(value: string | null | undefined): string | undefined {
     value = value?.trim()
     if (!value || value.startsWith("#")) return
-    if (/^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/i.test(value)) return value
+    if (/^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml)[;,]/i.test(value)) return value
     try {
       const absolute = new URL(value, url)
       if (/^https?:$/.test(absolute.protocol) && !absolute.username && !absolute.password) return absolute.href
@@ -135,13 +135,21 @@ export function prepareMedia(root: ParentNode, url: string, liveRoot?: ParentNod
     const ordinarySrcset = (pictureSource ?? img).getAttribute("srcset")
     const responsive = pickSrcset(ordinarySrcset)
     const lazy = (pictureSource ? lazySrcset(pictureSource) || lazyImage(pictureSource) : lazySrcset(img)) || lazyImage(img)
-    const rendered = imageUrl(live?.currentSrc)
+    const rendered = img.classList.contains("wmamapbutton") ? undefined : imageUrl(live?.currentSrc)
     const original = imageUrl(img.getAttribute("src"))
     const alternate = lazy || responsive
     if (!alternate && img.getAttribute("alt") === "" && /^data:image\//i.test(img.getAttribute("src") ?? "") &&
         /(?:^|[-\s])placeholder(?:\s|$)/i.test(img.className)) {
-      img.remove()
-      continue
+      if (new URL(url).hostname === "blog.cloudflare.com" &&
+          img.matches(".pt-portable-image-placeholder,.pt-image-placeholder") &&
+          img.parentElement?.querySelector(".pt-portable-image-media,.pt-image-placeholder-media")) {
+        // Keep the publisher's inline preview next to its full-size image.
+        // The book stylesheet preserves its decorative, non-reading role.
+        img.removeAttribute("aria-hidden")
+      } else {
+        img.remove()
+        continue
+      }
     }
     // Until the lazy loader runs, currentSrc can still be the img's thumbnail.
     const renderedThumbnail = lazy && rendered && (rendered === original ||
@@ -277,7 +285,7 @@ export async function imageData(src: string, page: Capture, fetcher?: Fetcher): 
   const inline = /^data:(image\/[^;,]+)(;base64)?,([\s\S]*)$/i.exec(data)
   if (inline) {
     type = inline[1].toLowerCase()
-    if (!supported.test(type)) return
+    if (!supported.test(type) && type !== "image/bmp") return
     bytes = inline[2]
       ? decodeBase64(inline[3])
       : new TextEncoder().encode(decodeURIComponent(inline[3]))
@@ -297,7 +305,7 @@ export async function imageData(src: string, page: Capture, fetcher?: Fetcher): 
     if (sanitized?.length) return { type, bytes: sanitized, extension: "svg" }
     return
   }
-  if (type === "image/avif") {
+  if (type === "image/avif" || type === "image/bmp") {
     const image = await createImageBitmap(new Blob([bytes], { type }))
     try {
       const canvas = imageCanvas(image.width, image.height)

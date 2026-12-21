@@ -136,7 +136,11 @@ function editorialCover(doc: Document, url: string) {
   if (!rendered || !identity) return
   const existingFigure = rendered.closest("figure")
   const image = existingFigure ? existingFigure.cloneNode(true) as Element : doc.createElement("figure")
-  if (!existingFigure) image.append(rendered.cloneNode(true))
+  if (!existingFigure) {
+    image.append(rendered.cloneNode(true))
+    const preview = rendered.parentElement?.querySelector("img.pt-image-placeholder")
+    if (preview && new URL(url).hostname === "blog.cloudflare.com") image.append(preview.cloneNode(true))
+  }
   return { image, identity }
 }
 

@@ -266,3 +266,24 @@ test("uses a publisher-confirmed cover once when the article lacks a lead image"
   const logo = await extract({url,html:html.replaceAll("rivers.jpg","logo.jpg")})
   assert.equal(parse(logo.html).images.length,0)
 })
+
+test("keeps Cloudflare's two decorative inline previews with their real media", () => {
+  const body = parse(`<div><img class="pt-image-placeholder-media" src="/one">
+    <img class="pt-image-placeholder" alt="" aria-hidden="true" src="data:image/bmp;base64,Qk0="></div>
+    <div><img class="pt-portable-image-placeholder" alt="" src="data:image/svg+xml,%3Csvg%2F%3E">
+    <img class="pt-portable-image-media" src="/two"></div>`)
+  prepareMedia(body,"https://blog.cloudflare.com/example/")
+  assert.equal(body.images.length,4)
+  assert.equal(body.images[1].getAttribute("src"),"data:image/bmp;base64,Qk0=")
+  assert.equal(body.images[2].getAttribute("src"),"data:image/svg+xml,%3Csvg%2F%3E")
+})
+
+test("the editorial cover belongs to the OPF without repeating it in the chapter",async()=>{
+  const picture="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+  const article={url,title:"A photo",html:'<p><img src="/photo.png"></p>',coverUrl:url+"/cover.png"}
+  const page={url,images:{[article.coverUrl]:picture,"https://example.org/photo.png":picture}}
+  const result=await makeBook(article.title,[{page,article}])
+  const zip=await JSZip.loadAsync(result.bytes)
+  assert.match(await zip.file("book.opf")!.async("text"),/properties="cover-image"/)
+  assert.equal((await zip.file("c0.xhtml")!.async("text")).match(/<img /g)?.length,1)
+})

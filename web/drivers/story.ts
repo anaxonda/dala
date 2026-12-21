@@ -93,6 +93,12 @@ function columnStory(story: Element): StoryBody | undefined {
       const caption = node.closest(".ars-lightbox-item")?.querySelector(".pswp-caption-content .caption-content") ?? null
       return caption ? figureWithCaption(node, caption).outerHTML : node.outerHTML
     })
+  const stamp = story.querySelector(":scope > header time[data-mode='dateTime']")
+  if (stamp) {
+    const line = story.ownerDocument.createElement("p")
+    line.textContent = plainText(stamp)
+    lead.unshift(line.outerHTML)
+  }
   const kicker = story.querySelector(":scope > header .upper-deck__text")
   if (kicker) lead.unshift(`<p>${kicker.innerHTML}</p>`)
   const credits = Array.from(story.querySelectorAll(".listing-credit"))

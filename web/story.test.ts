@@ -109,3 +109,12 @@ test("keeps Cloudflare alternate editions before the story", async () => {
   assert.match(plainText(doc.body), /also available in French.*Our measurements/)
   assert.equal(plainText(doc.body).match(/also available/g)?.length, 1)
 })
+
+test("keeps the Ars time and author role once without the controls",async()=>{
+  const doc=await read("https://arstechnica.com/science/story",`
+    <article><header><time data-mode="dateTime">Jul 13, 2022 7:30 AM</time><button>Text size</button></header>
+    <div class="post-content"><p>First section.</p></div><div class="post-content"><p>Second section.</p></div>
+    <div class="author-mini-bio"><a href="/author/test/">A. Writer</a><span class="italic">Senior Science Editor</span></div></article>`)
+  assert.match(plainText(doc.body),/7:30 AM.*First section.*Second section.*Senior Science Editor/)
+  assert.doesNotMatch(plainText(doc.body),/Text size/)
+})

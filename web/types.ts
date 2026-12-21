@@ -18,6 +18,7 @@ export interface Article {
   language?: string
   publicationDate?: string
   siteName?: string
+  coverUrl?: string
   tocTitle?: string
   discussionLayout?: "nested" | "siblings"
   discussionHeading?: string

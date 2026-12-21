@@ -3,7 +3,7 @@ import { extractForum, isForum, type ForumOptions } from "./drivers/forum.ts"
 import { extractGeneric, sanitizeArticle } from "./drivers/generic.ts"
 import { extractHn } from "./drivers/hn.ts"
 import { extractReddit, isRedditHost } from "./drivers/reddit.ts"
-import { hostMatches, parseHtml, readResponse, webUrl } from "./drivers/shared.ts"
+import { hostMatches, meta, parseHtml, readResponse, webUrl } from "./drivers/shared.ts"
 import type { Extracted } from "./drivers/shared.ts"
 import { extractSubstack, isSubstack } from "./drivers/substack.ts"
 import { extractWordPress, isWordPress } from "./drivers/wordpress.ts"
@@ -88,6 +88,9 @@ async function extractSource(
 
   if (!article?.html && !document) {
     const html = await readResponse(capture, source.href, fetcher)
+    if (!html && capture.via === "extension" && !document) {
+      throw Error("The site did not return a page. Open it, wait for any verification to finish, then add it again.")
+    }
     if (html) {
       capture = { ...capture, html }
       document = parseHtml(html)
@@ -118,6 +121,13 @@ async function extractSource(
   if (forum) throw new Error(`No forum posts found on the selected pages for ${source.href}`)
   if (document) {
     article = extractGeneric(document, source.href)
+    // Aeon supplies a separate cover rendition of the captioned lead.
+    if (hostMatches(source.hostname,"aeon.co")) {
+      const cover = webUrl(meta(document,"og:image"), source.href)
+      const lead = webUrl(document.querySelector("main img[src]")?.getAttribute("src"), source.href)
+      if (cover && lead && cover.origin === lead.origin && cover.pathname === lead.pathname &&
+          cover.href !== lead.href) article.coverUrl = cover.href
+    }
     const author = editorialAuthor(document) ?? readableAuthor(article.author)
     const personalName = author ? undefined : personalSiteName(document)
     return {

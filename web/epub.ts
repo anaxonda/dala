@@ -8,7 +8,8 @@ const xml = (s: string) => s.replace(/[&<>"]/g, c =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]!))
 const xhtml = (title: string, body: string, language: string) =>
   `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xml(language)}" xml:lang="${xml(language)}"><head><title>${xml(title)}</title><style>
-  img{max-width:100%;height:auto}pre{white-space:pre-wrap}
+  img.pt-portable-image-placeholder,img.pt-image-placeholder{display:none}
+  img{max-width:100%;height:auto}img.wmamapbutton{width:1em;vertical-align:middle;margin-right:.25em}pre{white-space:pre-wrap}
   .post-meta,.missing-article{border:1px solid #aaa;padding:.5em 1em}
   .post-meta p,.missing-article p{margin:.4em 0}
   .hn-comments ol{list-style:none;padding-left:1em}
@@ -220,6 +221,18 @@ export async function makeBook(
     }
     missingByChapter.push(chapterMissing)
     missing += chapterMissing
+  }
+  const cover = chapters.length === 1 && chapters[0].article.coverUrl
+  if (cover && !images.noImages && !assets.has(cover)) {
+    try {
+      const data = await imageData(cover,chapters[0].page,fetcher)
+      if (data) {
+        const image = await optimizeImage(data,images)
+        const path = "cover."+image.extension
+        zip.file(path,image.bytes,{compression:"STORE"})
+        manifest += `<item id="cover" href="${path}" media-type="${image.type}" properties="cover-image"/>`
+      }
+    } catch { /* The captioned lead remains readable without the optional cover. */ }
   }
   zip.file('nav.xhtml',xhtml(title,`<nav epub:type="toc"><h1>Contents</h1>${tocHtml(toc)}</nav>`,bookLanguage))
   const identifier = `urn:uuid:${crypto.randomUUID()}`

@@ -89,3 +89,13 @@ test("preserves drawing previews and links to time-based media beside their capt
   assert.match(figures[2].textContent!, /4:30[\s\S]*A printing press in use/)
   assert.equal(parse(article.html).querySelector("a#voice")?.textContent, "Listen on Wikipedia (0:08)")
 })
+
+test("keeps the rendered map icon inside its offline coordinate link", async () => {
+  const article = await extract({url:"https://en.wikipedia.org/wiki/Moon",html:`
+    <div id="mw-content-text"><div class="mw-parser-output"><p>A landing.</p>
+    <span class="geo-inline"><img class="wmamapbutton noprint" src="/small.png" srcset="/small.png 1x, /large.png 2x">
+    <a href="https://geohack.toolforge.org/geohack.php">Coordinates</a></span></div></div>`})
+  const icon = parse(article.html).querySelector(".geo-inline a img")
+  assert.equal(icon?.getAttribute("alt"),"Map")
+  assert.equal(icon?.getAttribute("src"),"https://en.wikipedia.org/large.png")
+})

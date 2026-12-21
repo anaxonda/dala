@@ -49,6 +49,12 @@ import {prepareMedia} from "../media.ts";
             await new Promise(resolve => setTimeout(resolve, 250));
             if (location.href !== url) throw new Error("Page changed during capture");
         }
+        if (location.hostname.endsWith(".wikipedia.org") && document.querySelector(".geo-inline")) {
+            for (let i = 0; i < 20 && !document.querySelector(".wmamapbutton"); i++) {
+                await new Promise(resolve => setTimeout(resolve, 150));
+                if (location.href !== url) throw new Error("Page changed during capture");
+            }
+        }
         if (document.querySelector("article.newsletter-post .dt-post-body")) {
             for (let attempt = 0; attempt < 25; attempt++) {
                 if (document.querySelector("article.newsletter-post .post-facepile-container img")) break;

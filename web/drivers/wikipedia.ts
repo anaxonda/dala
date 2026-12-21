@@ -39,6 +39,12 @@ export function wikipediaBody(doc: Document, url: string): string | undefined {
   const content = article.cloneNode(true) as Element
   for (const node of content.querySelectorAll(pageControls)) node.remove()
   preserveMediaLinks(content, url)
+  // Retain the map button with its coordinate link after the JS widget is gone.
+  for (const icon of content.querySelectorAll("img.wmamapbutton")) {
+    const coordinates = icon.nextElementSibling
+    if (coordinates?.matches("a[href]")) coordinates.prepend(icon)
+    icon.setAttribute("alt", "Map")
+  }
 
   // Parsoid attaches the article's canonical pathname to its own fragments,
   // including citation links and backlinks. Keep them usable offline.
