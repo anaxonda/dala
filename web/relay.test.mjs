@@ -48,6 +48,20 @@ test("public queue tries direct first and relays only after consent", async () =
           window.turnstile = {
             render(node, options) {
               if (options.action !== "dala_relay") throw Error("Wrong action")
+              if (options.appearance === "interaction-only") {
+                const dialog = node.closest("dialog")
+                window.initialState = [dialog.open, dialog.querySelectorAll("button,p").length]
+                if (window.interact) {
+                  node.textContent = "Check this browser"
+                  options["before-interactive-callback"]()
+                  window.complete = () => {
+                    options["after-interactive-callback"]()
+                    window.closedAfter = !dialog.open
+                    options.callback("mock-proof")
+                  }
+                  return "mock-widget"
+                }
+              }
               setTimeout(() => options.callback("mock-proof"), 10)
               return "mock-widget"
             },
@@ -127,6 +141,42 @@ test("public queue tries direct first and relays only after consent", async () =
     await field.fill("https://publisher.org/cap")
     await app.getByRole("button",{name:"Add links"}).click()
     await app.getByText(/daily limit/).waitFor()
+    cap = false
+    const run = (interact, addHint) => app.evaluate(async ({relay,blocked,interact,addHint}) => {
+      window.interact = interact
+      const dala = await import("./lib/dala.js")
+      let reported
+      const fetcher = dala.relay({
+        url:relay, turnstileSiteKey:"test-site-key", consented:true,
+        appName:"epub-tools", addHint, onError:e=>{reported=e.message}
+      })
+      try {
+        const page = await dala.capture(blocked,{fetcher})
+        return [page.finalUrl,window.initialState,window.closedAfter]
+      } catch(e) { return [e.code,e.message,reported] }
+    },{relay,blocked,interact,addHint})
+    assert.deepEqual(await run(false), [final, [false,0], undefined])
+    const interactive = run(true)
+    const check = app.getByRole("dialog",{name:"Browser verification"})
+    await check.waitFor()
+    assert.equal(await check.textContent(), "Check this browser")
+    assert.equal(await check.locator("button,p").count(), 0)
+    await app.evaluate(()=>window.complete())
+    assert.deepEqual(await interactive, [final,[false,0],true])
+    await check.waitFor({state:"detached"})
+    const hint = "Open the page and tap the bookmarklet."
+    const dismissed = run(true,hint)
+    await check.waitFor()
+    await app.keyboard.press("Escape")
+    const [code,message,reported] = await dismissed
+    assert.equal(code,"relay-declined")
+    assert.equal(message,reported)
+    assert.equal(message,"Public relay skipped. "+hint)
+    const branded = run(true)
+    await check.waitFor()
+    await app.keyboard.press("Escape")
+    assert.match((await branded)[1],/use Add to epub-tools\./)
+    assert.equal(sessions,5)
   } finally {
     await browser.close()
   }

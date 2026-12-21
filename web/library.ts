@@ -11,7 +11,7 @@ import type { Article, Capture, Fetcher } from "./types.ts"
 
 import { linkedQueue } from "./linked.ts"
 export { linkedStatus } from "./linked.ts"
-import { isRelayFetcher } from "./relay.ts"
+import { isRelayFetcher, relayAdvice } from "./relay.ts"
 export { relay } from "./relay.ts"
 export { printCss } from "./output.ts"
 
@@ -108,7 +108,7 @@ export async function capture(value: string, job: Job = {}): Promise<Capture> {
       check(job)
       if (error instanceof Error && "code" in error && typeof error.code === "string" &&
           (error.code === "pdf" || error.code === "rate-limit" || error.code.startsWith("relay-"))) throw error
-      throw failure("cors", "This page could not be read here. Open it and use the bookmark or the Dala extension.")
+      throw failure("cors", "This page could not be read here. " + (relayAdvice(job.fetcher) ?? "Open it and use the bookmark or the Dala extension."))
     }
   })
 }

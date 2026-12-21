@@ -160,6 +160,22 @@ const page = await dala.capture(url, {fetcher, signal})
 const {epub, omitted} = await dala.makeEpub([page], {fetcher, signal})
 ```
 
+If the shell has already explained the public relay and obtained permission, it can pass these additional options.
+
+```js
+const fetcher = dala.relay({
+  url: relayUrl,
+  turnstileSiteKey,
+  consented: true,
+  appName: "epub-tools",
+  addHint: "Open the page and tap the bookmarklet."
+})
+```
+
+Only the boolean `true` skips the built-in notice and buttons. Turnstile still runs after a blocked eligible read. Its [interaction-only mode](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/widget-configurations/) opens a verification dialog only when the reader needs to act. Escape dismisses the check. Abort the job to cancel an invisible check. The shell owns consent storage and should discard that fetcher when permission is withdrawn. Omitting `consented` keeps Dala's prompt.
+
+`appName` changes the default “Add to Dala” action in error messages. A nonempty `addHint` takes precedence and supplies the whole advice sentence, including punctuation. These options apply to both thrown errors and `onError`. Error codes are unchanged.
+
 The callback timestamp uses the Wayback `YYYYMMDDhhmmss` format in UTC. The fetcher exposes the destination in `Response.url` for resolving relative links. Allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`, plus the relay and publishers in `connect-src`. [Cloudflare Turnstile CSP requirements](https://developers.cloudflare.com/turnstile/reference/content-security-policy/) Pass the job’s signal to let the user cancel the prompt or in-flight request. Public requests omit cookies and referrers. HN’s public API stays direct. The fetcher skips relaying local addresses and URLs that contain common credential parameters. Translation and summary requests go through their configured providers.
 
 The browser extension first checks an open article tab and tries a direct request with the selected cookie setting. In browser-only mode, **Open blocked pages in a new tab** lets Dala wait briefly on the publisher, then open one public relay tab for the job if needed. That tab asks for consent and can be closed to skip the relay. The extension sends only the public URL to the relay tab and receives the returned page or picture. Publisher cookies and the relay session stay in their respective browser contexts. The queue identifies pages supplied by the public relay or a dated Wayback snapshot.

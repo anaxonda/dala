@@ -1,5 +1,10 @@
 type RelayFetcher = (address: string, init?: RequestInit) => Promise<Response>
-const interactiveFetchers = new WeakSet<RelayFetcher>()
+const interactiveFetchers = new WeakMap<RelayFetcher, Copy>()
+
+export function relayAdvice(fetcher?: (address: string, init: RequestInit) => Promise<Response>) {
+  const copy = fetcher && interactiveFetchers.get(fetcher as RelayFetcher)
+  if (copy?.appName || copy?.addHint) return advice(copy)
+}
 
 export function isRelayFetcher(fetcher: (address: string, init: RequestInit) => Promise<Response>) {
   return interactiveFetchers.has(fetcher as RelayFetcher)
@@ -11,6 +16,9 @@ interface Turnstile {
   render(node: HTMLElement, options: {
     sitekey: string
     action: string
+    appearance?: "interaction-only"
+    "before-interactive-callback"?: () => void
+    "after-interactive-callback"?: () => void
     callback: (token: string) => void
     "error-callback": () => void
   }): string
@@ -26,24 +34,34 @@ export interface RelaySource {
 interface RelayOptions {
   url: string
   turnstileSiteKey: string
+  consented?: boolean
+  appName?: string
+  addHint?: string
   onSource?: (source: RelaySource) => void
   onError?: (error: RelayError) => void
 }
 
+type Copy = Pick<RelayOptions, "appName" | "addHint">
+
+function advice(copy: Copy) {
+  return copy.addHint?.trim() || "Open the page and use Add to " + (copy.appName?.trim() || "Dala") + "."
+}
+
 const messages: Record<string, string> = {
-  daily: "The public relay has reached its daily limit. Try tomorrow (UTC), or open the page and use Add to Dala.",
-  rate: "The public relay is busy. Try again in a minute, or open the page and use Add to Dala.",
-  disabled: "The public relay is unavailable. Open the page and use Add to Dala.",
-  declined: "Public relay skipped. Open the page and use Add to Dala.",
+  daily: "The public relay has reached its daily limit. Try tomorrow (UTC).",
+  rate: "The public relay is busy. Try again in a minute.",
+  disabled: "The public relay is unavailable.",
+  declined: "Public relay skipped.",
   session: "The public relay session expired. Try again.",
-  verification: "Could not complete public relay verification. Try again, or open the page and use Add to Dala.",
-  unavailable: "The public relay could not read a public copy. Open the page and use Add to Dala.",
+  verification: "Could not complete public relay verification. Try again.",
+  unavailable: "The public relay could not read a public copy.",
 }
 
 export class RelayError extends Error {
   readonly code: string
-  constructor(reason: string) {
-    super(messages[reason] ?? messages.unavailable)
+  constructor(reason: string, copy: Copy = {}) {
+    const message = Object.hasOwn(messages, reason) ? messages[reason] : messages.unavailable
+    super(reason === "session" ? message : message + " " + advice(copy))
     this.code = "relay-" + reason
   }
 }
@@ -74,12 +92,12 @@ function turnstile() {
   })
 }
 
-function verify(sitekey: string, signal: AbortSignal): Promise<string> {
+function verify(sitekey: string, signal: AbortSignal, consented: boolean): Promise<string> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     if (typeof globalThis.document === "undefined") throw new RelayError("verification")
     const dialog = document.createElement("dialog")
-    dialog.setAttribute("aria-label", "Use the public page relay")
+    dialog.setAttribute("aria-label", consented ? "Browser verification" : "Use the public page relay")
     const notice = document.createElement("p")
     notice.textContent = "This link could not be read directly. The public relay receives page, PDF and image URLs it fetches, including query strings. It may ask the Internet Archive for a copy. Cloudflare checks your browser. Use the relay only for public links."
     const allow = document.createElement("button")
@@ -88,7 +106,8 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
     cancel.textContent = "Skip relay"
     const widget = document.createElement("div")
     widget.setAttribute("aria-live", "polite")
-    dialog.append(notice, widget, allow, " ", cancel)
+    if (consented) dialog.append(widget)
+    else dialog.append(notice, widget, allow, " ", cancel)
     let rendered: {api: Turnstile, id: string} | undefined
     let settled = false
     const stop = () => finish(undefined, signal.reason)
@@ -106,7 +125,12 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
     signal.addEventListener("abort", stop, {once: true})
     cancel.onclick = () => finish()
     dialog.oncancel = event => { event.preventDefault(); finish() }
-    allow.onclick = async () => {
+    function show() {
+      if (settled || dialog.open) return
+      try { dialog.showModal() }
+      catch { finish(undefined, new RelayError("verification")) }
+    }
+    async function check() {
       allow.disabled = true
       widget.textContent = "Loading browser verification…"
       try {
@@ -115,6 +139,11 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
         widget.textContent = ""
         const id = api.render(widget, {
           sitekey, action: "dala_relay",
+          ...(consented ? {
+            appearance: "interaction-only" as const,
+            "before-interactive-callback": show,
+            "after-interactive-callback": () => { if (dialog.open) dialog.close() },
+          } : {}),
           callback: token => finish(token),
           "error-callback": () => finish(undefined, new RelayError("verification")),
         })
@@ -125,8 +154,11 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
       }
     }
     document.body.append(dialog)
-    try { dialog.showModal() }
-    catch { finish(undefined, new RelayError("verification")) }
+    if (consented) void check()
+    else {
+      allow.onclick = check
+      show()
+    }
   })
 }
 
@@ -165,7 +197,8 @@ const timeout = (signal?: AbortSignal | null) => signal
   ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000)
 
 /** Create a fetcher for anonymous public pages and media in a browser window. */
-export function relayConnection({url, turnstileSiteKey, onSource, onError}: RelayOptions) {
+export function relayConnection(options: RelayOptions) {
+  const {url, turnstileSiteKey, onSource, onError, consented} = options
   const endpoint = new URL(url)
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
     throw new TypeError("The public relay requires an HTTPS endpoint.")
@@ -179,7 +212,7 @@ export function relayConnection({url, turnstileSiteKey, onSource, onError}: Rela
     if (session && session.expires > Date.now() + 1000) return session
     if (!pending || pending.signal.aborted) {
       const promise = (async () => {
-        const proof = await verify(turnstileSiteKey, signal)
+        const proof = await verify(turnstileSiteKey, signal, consented === true)
         const response = await fetch(sessionUrl, {
           headers: {Authorization: "Bearer " + proof},
           credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal: timeout(signal),
@@ -198,7 +231,7 @@ export function relayConnection({url, turnstileSiteKey, onSource, onError}: Rela
   }
 
   const fetchPublic = async (target: URL, signal: AbortSignal): Promise<Response> => {
-    if (!relayEligible(target) || target.origin === endpoint.origin) throw new RelayError("unavailable")
+    if (!relayEligible(target) || target.origin === endpoint.origin) throw new RelayError("unavailable", options)
     signal.throwIfAborted()
     if (stopByJob.has(signal)) throw stopByJob.get(signal)
     target.hash = ""
@@ -237,7 +270,7 @@ export function relayConnection({url, turnstileSiteKey, onSource, onError}: Rela
       }
     } catch (error) {
       signal.throwIfAborted()
-      const failure = error instanceof RelayError ? error : new RelayError("unavailable")
+      const failure = new RelayError(error instanceof RelayError ? error.code.slice("relay-".length) : "unavailable", options)
       onError?.(failure)
       if (["relay-daily", "relay-rate", "relay-disabled", "relay-declined", "relay-verification"].includes(failure.code)) {
         stopByJob.set(signal, failure)
@@ -270,6 +303,6 @@ export function relayConnection({url, turnstileSiteKey, onSource, onError}: Rela
 
 export function relay(options: RelayOptions) {
   const {fetcher} = relayConnection(options)
-  interactiveFetchers.add(fetcher)
+  interactiveFetchers.set(fetcher, {appName: options.appName, addHint: options.addHint})
   return fetcher
 }
