@@ -1,6 +1,6 @@
 # Finished EPUBs
 
-The [bookmarklet rerun](bookmarklet-results.md) compares new default books against fresh master popup books. See the [feasibility decision](bookmarklet-feasibility.md). The original five-path matrix below remains grouped by download time.
+The [21-page rerun](parity-paired.md) compares bookmarklet and standalone extension downloads against fresh master popup EPUBs. See the [feasibility decision](bookmarklet-feasibility.md). The original five-path matrix below remains grouped by download time.
 
 The left book is the reference. Each cell links to the local evidence. Open the row to download the books and see UTC timing and failures. A verdict describes the reading result. The member inventory records exact differences even when the reading verdict is the same.
 

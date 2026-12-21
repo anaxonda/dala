@@ -1,6 +1,44 @@
 # Can the bookmarklet replace master?
 
-[Page-by-page results](bookmarklet-results.md) · [Open the local books, chapter diffs and picture inventories](../parity-out/bookmarklet/index.html)
+## After extraction fixes · 21 December 2026 UTC
+
+**Keep the bookmarklet available and hold the merge.** Without a relay it retained 96.0% of all reference words and matched 126/150 pictures (84.0%), up from 90.5% and 104/144 (72.2%) in the first trial. On the 20 successful downloads it retained 97.6% of words and 126/143 pictures (88.1%). Median page retention rose from 97.6% to 99.1%. Thirteen pages reached 98%, up from nine. Eight passed the combined review, up from five. [All 21 fresh comparisons](parity-paired.md) · [Local EPUBs and chapter diffs](../parity-out/paired/index.html)
+
+The extension retained 97.2% of words and 136/150 pictures across all attempts. Its ten additional matches were Simon Willison’s chart, six New Yorker pictures and three images in the article linked from the owner’s HN discussion. All ten remain outside the bookmarklet’s reach in these runs. Smithsonian failed on both paths and accounts for another seven. No relay was used or created in this round.
+
+### Where the original 23 pictures went
+
+The publishers served different assets across runs. To isolate recovery we compared each new book **also against the original master EPUB**, intersecting its unmatched paths with the original readability probes. Both browser paths recovered the same 14 of 23. The nine remaining file differences stay in the comparison. The increase of 22 in the fresh total is not a count of repairs.
+
+| Original row | Recovered on each path | Cause and placement |
+| --- | ---: | --- |
+| 01 Guardian | 1/1 | Cleanup dropped a related-story card inserted after load. Its image now stays inline with the link. The fresh master omitted the card. |
+| 08 Cloudflare | 3/5 | The inline fallback previously sent HTML alone. It now carries the byline portrait and both in-body illustrations. We left out an 8×8 placeholder and 1×1 spacer that accompany the real illustrations. |
+| 09 Astral Codex Ten | 5/5 | Five reader portraits were outside the article body. Keep the footer with its counts before the discussion. If the rendered discussion alone pushes a tab over budget, trim that separate section and use the existing comments API. |
+| 10 Experimental History | 4/4 | Four footer portraits appeared late. The extension waits up to 2.5 seconds for this Substack markup. Gallery images remain in the story and the shared caption appears once. |
+| 12 History of the book | 0/3 | The European output chart, Commons and portal files named as SVGs in master contain HTML. Keep the rendered PNG previews at the chart and links. |
+| 13 Apollo 11 | 0/3 | Commons and Wikisource also contain HTML under SVG names. Keep previews. Omit the interactive WikiMiniAtlas button while retaining location links. |
+| 17 Julia Discourse | 1/1 | The leading card was in page metadata. It now precedes the first post. |
+| 19 Aeon | 0/1 | Master stores the same Getty photo twice at 1000×626. Keep one copy with the lead. |
+
+Neither a blanket size filter change nor a different responsive-image width was needed for these 23. Row 12 now has a different reference inventory. Two previously invalid files no longer count as misses against the fresh master.
+
+### Handoff and installation
+
+Nineteen pages delivered through a window. Dan Luu used file transfer. Smithsonian delivered nothing. Six pages blocked the loader (08, 12, 13, 14, 15, 23) and all six delivered using the inline fallback. The current 1,804-byte bookmarklet tries up to 24 article or main images from the publisher origin within five seconds and a 12 MB budget when the external script is blocked. Older bookmarks still load the updated script where allowed. **Replace an older bookmark to get the new inline image fallback on sites that block the script.** Code embedded in a saved bookmark cannot update itself on those pages.
+
+For the new comparison, start with the original survey retained in `parity-out/bookmarklet/`. The last command checks the original 23 file identities. The first three can also run independently of that survey. Use a separate checkout to preserve a prior live run.
+
+```sh
+./package_extensions.sh
+.venv/bin/python scripts/paired_live.py
+.venv/bin/python scripts/paired_report.py
+.venv/bin/python scripts/paired_recovery.py
+```
+
+## Historical evidence before the extraction fixes
+
+[Original page-by-page results](bookmarklet-results.md) · [Open the local books, chapter diffs and picture inventories](../parity-out/bookmarklet/index.html)
 
 **Keep the bookmarklet as a lightweight option. Hold the merge and defer the Worker.** Most pages yielded a useful book. Most did not match master under the existing file review rules. The most consequential losses were article text and pictures the page could already read. An image relay would address a much smaller part of the gap.
 
@@ -38,9 +76,9 @@
 * **Text.** 20 of 21 attempts produced a book. Those pairs retained 92.0% of master word occurrences, with 97.6% median retention. Including the unsuccessful page as zero gives 90.5%. Nine pages reached the 98% text threshold. Five finished pairs passed the combined text, picture and navigation checks. The other 15 finished pairs and the failed download were rated worse. None was rated better.
 * **Pictures.** Of 144 reference assets, the publisher could read **127 (88.2%)**. Ten were local to the page including two inline placeholders. 117 were cross-origin with readable responses. Seven cross-origin pictures could not be read. Ten were absent. The books actually matched **104 (72.2%)**. Counting the 129 images in the new books without matching identities would overstate retention.
 * **Pre-experiment estimate.** The seven blocked assets are one chart on Simon Willison’s blog and six images at The New Yorker. Even if all seven could be fetched anonymously and kept in the right place, a relay alone could raise final matches only to **111/144 (77.1%)**, a gain of 4.9 percentage points. It could raise page-level availability to 134/144 (93.1%). Both are optimistic ceilings. Only three image omissions were reported in the shortened New Yorker chapter. If those three and the chart were recovered, that would be 108/144 (75%). The later trial above also tested receiving-origin failures.
-* **Bigger opportunity.** 23 readable assets did not match in the final books. They comprise one Guardian image, five Cloudflare assets, nine Substack images, six Wikipedia assets, one forum image and a second rendition of the same Aeon photo. These are different problems. Cloudflare blocks the loader, so the page can read its own images but the inline handoff sends only HTML. Two Cloudflare assets are tiny placeholders. The Substack selection drops engagement photos. Wikipedia includes SVG originals matched to PNG previews by name in the page survey but missed by the independent file comparator. A missing file match need not mean a missing illustration. Wikipedia also accounts for 81/144 assets, so this is a corpus estimate, not a prediction for unrelated sites.
+* **Bigger opportunity.** 23 readable assets did not match in the final books. They comprise one Guardian image, five Cloudflare assets, nine Substack images, six Wikipedia assets, one forum image and a second rendition of the same Aeon photo. These are different problems. Cloudflare blocks the loader, so the page can read its own images but the inline handoff sends only HTML. Two Cloudflare assets are tiny placeholders. The Substack selection drops engagement photos. The page survey associated five Wikipedia SVG names with PNG previews. Subsequent inspection found HTML in those five master files. A missing file match need not mean a missing illustration. Wikipedia also accounts for 81/144 assets, so this is a corpus estimate, not a prediction for unrelated sites.
 
-## Handoff and content losses
+## Original handoff and content losses
 
 The external script ran on 12 pages. Eleven delivered through the window. Dan Luu (04) set same-origin opener isolation. Automatic transfer failed there, but saving the new local `.dala` file in the article tab and selecting **Open file** in Dala worked, retaining 99.8% of words. This is a manual recovery. A capture file can contain page data and should be kept private.
 
@@ -48,7 +86,7 @@ Publisher CSP blocked capture.js on nine pages. The inline document fallback del
 
 The owner's HN link (23) retained 90.1% because the comments dominate. The Article chapter reports the missing linked story. Its three pictures do not occur on the discussion page. Thread 14 also lost its article. Capture the opened article separately or use the extension. Smithsonian accounts for the other seven absent images. The New Yorker (20) gave only 16.9% word retention. WordPress (22) saved much more surrounding text and still missed reference words. NASA (03) included extra navigation and saved images where master had unavailability notices. The score measures reference vocabulary, not prose quality.
 
-## What changed
+## Changes in the first trial
 
 The full capture waits up to 2.5 seconds for a quiet interval in DOM mutations and completed resource loads. It samples the page height once, scrolls through at most 12 stops, restores the reading position and then opens the receiver. This bounds the scroll phase, not image downloads. The extractor reads lazy attributes, responsive sources, picture elements, noscript fallbacks and backgrounds. It preserves contributor images and Wikipedia sections. On the Julia forum, scrolling initially displaced the question. Keeping numbered posts while the site recycles rows restored the opening question and raised retention from 57.4% to 97.4%. Its 720-word book includes replies missing from the 155-word reference.
 
@@ -71,7 +109,7 @@ Same means publisher-origin, including directly embedded images where identified
 3. Allow anonymous HTTPS image requests to approved public image hosts only. Enforce public destinations at connection time and after redirects, including IPv6. Reject credentials, private addresses, local services, alternate ports and signed or sensitive query strings. Disable redirects where possible. Do not pass through headers or return HTML. Limit bytes, pixels, time, redirects and concurrency. Decode and re-encode allowed raster formats in isolation.
 4. Return images only to the requesting job. Avoid durable storage, cross-user caching and URL logs. Provide a kill switch. Risks include internal network access, turning the service into an open proxy, tracking, leaking private links, bandwidth bills and malicious files. Respect publisher restrictions. An image service cannot retrieve an article, solve an access challenge or restore a missing chapter.
 
-## Repeat locally
+## Repeat the original survey locally
 
 With the project's Python browser dependencies, system Chromium and web dependencies installed, run these from the checkout. The script writes only the local bookmarklet evidence and its Markdown summary. Use `--rows 17 23` for selected pairs, `--recheck --rows 12 13` to revisit unresolved image candidates, or `--report-only` to rebuild the indexes offline.
 

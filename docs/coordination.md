@@ -1,6 +1,12 @@
-## 2026-12-21 · Browser parity rerun in progress
+## 2026-12-21 UTC · Finished browser parity rerun and Pages deployment
 
-I own the restrictive-script handoff, paired live runs, review and Pages. The team is tracing magazine and news extraction, Substack bylines and engagement images, Wikimedia and Discourse images, NASA and WordPress structure, and reporting. The new evidence stays separate from the original 21 pairs. Master popup and both browser downloads run together on each public URL. No translation service or relay is involved.
+[Decision](parity-report.md) · [All 21 rows](parity-paired.md) · [Original picture audit](bookmarklet-feasibility.md) · [Local books](../parity-out/paired/index.html)
+
+**Hold the merge.** The master popup made 21 books, each browser path made 20. With failed downloads included, bookmarklet word retention was 96.0% and matched pictures were 126/150 (8 same, 0 better, 13 worse). The standalone extension retained 97.2% and matched 136/150 (12 same, 0 better, 9 worse). Both recovered 14 of the original 23 readable misses. The remaining nine are duplicate, interface, placeholder or mislabeled HTML assets. One Substack extension launch timed out and passed on retry. Neither path got Smithsonian.
+
+Team work covered split articles and leads, Substack, Wikipedia and Discourse, NASA and WordPress, and finished-file comparisons. I handled the restricted-script fallback, live checks, follow-up fixes and publication. The hosted script updates automatically. Replace older bookmarks to get the inline picture fallback when publishers block that script.
+
+[Pages deployment c045266](https://github.com/anaxonda/dala/actions/runs/50702410681) succeeded. The [live site](https://anaxonda.github.io/dala/) matched local SHA-256 for index.html, app.js, capture.js and lib/dala.js. The library hash is `99ce69cbba4b7862962f839efe3ebfdd31fc9238b868839e2879aad24e040985`. All 484 Python tests, web type checking and tests, headless Chromium and Firefox CSP and unpacked extension checks, library, worker and handoff tests passed. Verified local Chrome ZIP, unsigned Firefox XPI and installer ZIP. No extension release, translation service, Cloudflare resources or master merge in this round.
 
 ## 2026-12-20 · Image relay experiment complete and removed
 

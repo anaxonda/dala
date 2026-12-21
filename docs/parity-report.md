@@ -1,14 +1,29 @@
 # Should the browser engine merge?
 
-**Hold the merge.** On the core 20 live URLs the standalone extension produced 19 books. The bookmarklet produced 18 and paste produced seven. The extension cleared the 98% median text gate on the books available for comparison, but lost illustrations and sometimes disagreed on chapters and metadata. The site still needs another way to read many publishers. Keep the existing server and CLI available.
+**Hold the merge.** Both browser paths now clear the median word threshold. Neither preserves every article, picture and chapter label. Keep master’s Python server and CLI available. The [21-page comparison](parity-paired.md) supersedes the older default bookmarklet and standalone extension results for these URLs only.
 
-[Review all 33 groups](parity-files.md) · [Open the local books and diffs](../parity-out/index.html) · [Popup feature checklist](parity-features.md) · [Shell API](bundle-api.md)
+[Open the finished EPUBs and chapter diffs locally](../parity-out/paired/index.html) · [Trace all 23 original picture misses](bookmarklet-feasibility.md) · [Original 33 groups](parity-files.md) · [Popup checklist](parity-features.md) · [Shell API](bundle-api.md)
 
-## Later bookmarklet-only comparison
+## Fresh downloads · 21 December 2026 UTC
 
-The [21-page rerun](bookmarklet-results.md) supersedes the default bookmarklet versus popup observations below for these pages. It used a locally served candidate, fresh master popup downloads and live publishers. Twenty books reached Dala, including one via file. Five pairs were comparable, none better and 16 worse including the failed download. [Read the image relay decision](bookmarklet-feasibility.md). A full rerun across the other paths is still outstanding. Do not mix the two sets of results.
+| Path | Books | Same / better / worse | Median words on paired books | Words across all references | Pictures across all references |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Master popup and Python | 21 | reference | — | 98,187 | 150 |
+| Bookmarklet | 20 | 8 / 0 / 13 | 99.1% | 96.0% | 126/150 |
+| Standalone extension | 20 | 12 / 0 / 9 | 99.6% | 97.2% | 136/150 |
 
-## Finished files for the decision
+The failed Smithsonian download counts as worse with zero credit on each path. On the 20 completed pairs the bookmarklet retained 97.6% of master words and 88.1% of pictures. The extension retained 98.8% and 95.1%. Thirteen bookmarklet books and 15 extension books reached 98% word retention. Word counts ignore order. Review the linked chapter diffs for reading order and repeated material. Same means comparable under the existing checks, not identical bytes.
+
+Each row started three headless Chromium conversions together on live publishers with default settings. The reference was master a975bc4’s popup with Python. The standalone extension used an unreachable server. Chromium served only Dala’s own Pages assets from the local candidate. We ran the pages in groups and repeated affected rows after targeted fixes through c045266. Each run records its build hashes and revision. Row 09 timed out once at the ten-second extension launch check during concurrent tests, then passed in isolation. [First attempt](../parity-out/paired/09/first-timeout.json). The previous CLI, paste, option and translation trials remain separate.
+
+### What changed and what still fails
+
+* **Recovered reading material.** The New Yorker now joins the visible article sections in order, raising bookmarklet retention from 16.9% to 99.7%. The extension also retained 99.7% and all six pictures. Guardian keeps its standfirst and lead. NASA keeps the extended description and separates glossary terms from definitions (100%). Aeon keeps the subtitle (100%). Cloudflare keeps the alternate-language lead (98.4%). Both paths matched all 21 current Substack pictures across two posts.
+* **Below 98% on both paths.** Ars (02, 96.3–96.4%) keeps the science article, credits and eight pictures. The deficit includes repeated byline and date, author role, comment counts and display controls. Experimental History (10, 96.1%) has one gallery caption where master repeats it nine times, plus an omitted playback warning. Wikipedia (12 and 13, 97.5% and 97.9%) loses mostly edit controls, citation return labels, categories and navigation. WordPress (22, 79.6–79.9%) has actual comments and gallery content where master repeats 64 anonymous labels and ten unavailable-image messages. We kept these differences visible rather than duplicating labels to raise the score.
+* **Access losses.** On HN 14 and 23 the bookmarklet keeps the discussion but cannot read the linked article from another origin (94.2% and 90.1%). The extension retained 99.5% and nearly 100% respectively. The owner’s three linked pictures were present only on the extension and master paths. The bookmarklet also misses a chart on 05 and six pictures on 20. Smithsonian (21) returned a challenge and neither browser path produced the article.
+* **Other strict failures.** Julia Discourse (17) retains the lead and more replies but changes the TOC. The file checker counts Cloudflare placeholders, Wikipedia HTML labeled as SVG and a map button, and Aeon’s second copy of a photograph. These mismatches remain in the totals. The [picture audit](bookmarklet-feasibility.md) separates original losses from fresh inventory changes.
+
+## Historical five-path comparison
 
 On December 20 the five paths made **129 actual EPUBs from 165 attempts**. They yielded 126 pairs with both files and 72 comparisons with at least one unavailable download. Among the 126 finished pairs the review rules flag **86 worse, 34 comparable and six better**. The 72 remaining comparisons measure availability only. Each row in the index has six links, one for each combination of an old and new path. A missing download links to its failure report. The 33 groups cover 24 default URLs including the owner's HN link, Medium, Reddit and YouTube, four representative option changes, and five translation runs on one short article. Options were sampled, not crossed with every URL.
 
