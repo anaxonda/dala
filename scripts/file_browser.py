@@ -2,16 +2,53 @@
 
 import os
 from pathlib import Path
+from shutil import copyfile
 from time import monotonic
 from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
-from playwright.sync_api import BrowserContext, Download, Page, Route, sync_playwright
+from playwright.sync_api import BrowserContext, Download, Page, Route, Worker, sync_playwright
 
 SITE = "https://anaxonda.github.io/dala/index.html"
 EXTENSION = Path(os.environ.get("DALA_PARITY_EXTENSION", Path(__file__).resolve().parents[1] / "web/build/extension-chromium"))
 SERVER = "http://127.0.0.1:9"
 OPTIONS = {"default", "no-comments", "comments-only", "no-images", "grayscale", "translated"}
+
+
+class ChromiumDownloads:
+    """Observe browser downloads saved by an extension without a visible app tab."""
+
+    def __init__(self, worker: Worker, page: Page, directory: Path):
+        self.worker = worker
+        self.directory = directory.resolve()
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.session = page.context.new_cdp_session(page)
+        self.session.send("Browser.setDownloadBehavior", {
+            "behavior": "allow", "downloadPath": str(self.directory), "eventsEnabled": True
+        })
+
+    def items(self):
+        return self.worker.evaluate("chrome.downloads.search({})")
+
+    def ids(self):
+        return {item["id"] for item in self.items()}
+
+    def completed(self, before):
+        for item in self.items():
+            if item["id"] in before:
+                continue
+            if item["state"] == "interrupted":
+                raise RuntimeError(f"Chromium interrupted the extension download ({item.get('error', 'unknown')}).")
+            path = Path(item["filename"])
+            if item["state"] == "complete" and path.parent == self.directory and path.is_file():
+                return path
+        return None
+
+
+def verify_epub(path: Path):
+    with ZipFile(path) as epub:
+        if epub.read("mimetype") != b"application/epub+zip" or epub.testzip() is not None:
+            raise ValueError("The browser downloaded an invalid EPUB")
 
 
 class Browser:
@@ -133,7 +170,7 @@ class Browser:
             app.locator("#links").fill(url)
         return app
 
-    def _extension_app(self, url: str, option: str, key: str) -> Page:
+    def _extension_download(self, url: str, option: str, key: str) -> Page | Path:
         worker = next(filter(self._is_extension_worker, self.context.service_workers), None)
         if worker is None:
             worker = self.context.wait_for_event("serviceworker", predicate=self._is_extension_worker)
@@ -170,15 +207,20 @@ class Browser:
         # tab instead needs the real article tab as its current-tab input.
         popup.evaluate("tab => { currentTab = tab; }", tab)
         popup.locator("#single-title").fill(tab.get("title", ""))
+        offscreen = worker.evaluate("Boolean(chrome.offscreen)")
+        downloads = ChromiumDownloads(worker, article, self.profile / "downloads") if offscreen else None
+        before = downloads.ids() if downloads else set()
         popup.locator("#btn-download-single").click()
-        # The extension waits up to 20 seconds in a live verification tab.
-        deadline = monotonic() + 35
+        deadline = monotonic() + (180 if offscreen else 35)
         while monotonic() < deadline:
             for page in self.context.pages:
                 if page.url.split("?", 1)[0] == app_url:
                     return page
+            if downloads:
+                if path := downloads.completed(before):
+                    return path
             article.wait_for_timeout(100)
-        raise RuntimeError("The extension did not launch the browser conversion page")
+        raise RuntimeError("The extension did not finish its browser download")
 
     def download(self, url: str, option: str, out: Path) -> None:
         if option not in OPTIONS:
@@ -197,7 +239,15 @@ class Browser:
         self.context.on("page", watch)
         try:
             if self.path == "extension":
-                app = self._extension_app(url, option, key)
+                converted = self._extension_download(url, option, key)
+                if isinstance(converted, Path):
+                    try:
+                        verify_epub(converted)
+                        copyfile(converted, out)
+                    finally:
+                        converted.unlink(missing_ok=True)
+                    return
+                app = converted
             else:
                 app = self._web_app(url, option, key)
                 app.locator("#download").click()
@@ -216,9 +266,7 @@ class Browser:
             download = next((event for event in downloads if event.page == app), None)
             if download is None:
                 download = app.wait_for_event("download", timeout=5000)
-            with ZipFile(download.path()) as epub:
-                if epub.read("mimetype") != b"application/epub+zip" or epub.testzip() is not None:
-                    raise ValueError("The browser downloaded an invalid EPUB")
+            verify_epub(download.path())
             download.save_as(out)
             download.delete()
             if self.path == "bookmarklet":

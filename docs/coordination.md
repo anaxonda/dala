@@ -1,3 +1,13 @@
+## 2026-12-21 UTC · Browser-only features and extension fallback
+
+[Published build](https://github.com/anaxonda/dala/actions/runs/50736803640) `6ee71fee2dbf66a44a725e0928a64df4933a8306`. Both owner test directories use this commit. [Feature checks and remaining limits](parity-features.md) cover IndexedDB recovery, Chromium offscreen exports, Firefox event-page downloads, server and browser shortcuts, the separate Anthropic key, blog discovery, video sampling, print output and Smithsonian live/archive fixtures. Real publisher relay verification in headless mode remains unavailable. No merge.
+
+| Live file | SHA-256 |
+| --- | --- |
+| dala.js | `e5c762ba98558295ada6f3f68071fd5eb1d1b6b3bfc876718584a507b84e57ad` |
+| capture.js | `16df9e9f567d13621bcd67c82682e8819bf2f7acf55fb022f8a66aca21e0d0fb` |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+
 ## 2026-12-21 UTC · Public relay
 
 Worker `6c12b70`, Pages and library `1719dd647ddbf40f19e47db5b7e1ecd213bd7396`. [Operations and test limits](relay.md) · [Bundle contract](bundle-api.md#public-url-relay). Pass one `dala.relay({url,turnstileSiteKey})` fetcher to both capture and makeEpub. The endpoint is `https://dala-page-relay.edibilia.workers.dev` and the public key is `0x4AAAAAAG6ASs5Z4FZo_YJb`. Only the authorized Worker, managed widget, rate binding and one SQLite Durable Object were provisioned. Production is enabled. The headless 21-link batch could not complete real Turnstile verification. Eight rows were ready directly, 13 needed capture. Can the owner verify a blocked article and its pictures in a normal browser? No GUI was opened here.

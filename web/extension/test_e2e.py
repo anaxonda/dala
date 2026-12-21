@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -19,6 +20,9 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from file_browser import ChromiumDownloads
 
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
@@ -94,8 +98,13 @@ def check_chromium_bridge(page, version=None):
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
+    def record_chromium_request(self):
+        if self.path.startswith("/chromium-server/"):
+            self.server.chromium_requests = getattr(self.server, "chromium_requests", 0) + 1
+
     def do_GET(self):
-        page = b'{"status": "ok", "pdf_available": true}' if self.path == "/ping" else PAGE
+        self.record_chromium_request()
+        page = b'{"status": "ok", "pdf_available": true}' if self.path.endswith("/ping") else PAGE
         if self.path.endswith("?large=1"):
             page = PAGE.replace(b"</head>", b"<script>/*" + b"x" * 1_500_000 + b"*/</script></head>")
             page = page.replace(CAPTURED_TEXT.encode(), CAPTURED_LARGE_TEXT.encode())
@@ -104,6 +113,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
         self.wfile.write(page)
+
+    def do_POST(self):
+        self.record_chromium_request()
+        self.send_error(501)
 
     def log_message(self, *_):
         pass
@@ -129,14 +142,18 @@ def check_epub(data, title=None, captured_text=CAPTURED_TEXT):
             assert f"<dc:title>{title}</dc:title>".encode() in epub.read(package)
 
 
-def chromium_test(url, scratch):
+def chromium_test(url, scratch, server=None):
     extension = BUILD / "extension-chromium"
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             scratch / "chromium",
             executable_path=os.getenv("CHROMIUM_BIN", "/usr/bin/chromium"),
             headless=True,
-            args=[f"--disable-extensions-except={extension}", f"--load-extension={extension}"],
+            args=[
+                f"--disable-extensions-except={extension}",
+                f"--load-extension={extension}",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+            ],
         )
         try:
             worker = next(iter(context.service_workers), None)
@@ -230,17 +247,31 @@ def chromium_test(url, scratch):
             check_chromium_bridge(article)
             # A reachable local fixture answers /ping. Browser only must
             # still take the browser path for the actual downloads below.
-            base = url.rsplit("/", 1)[0]
+            base = url.rsplit("/", 1)[0] + "/chromium-server"
             worker.evaluate("url => chrome.storage.local.set({savedOptions:{server_url:url}})", base)
             engine = options.locator("#dala-engine")
             assert engine.input_value() == "auto"
             assert worker.evaluate("() => globalThis.dalaExtension.serverAvailable()")
             engine.select_option("browser")
-            options.locator("#dala-engine-status", has_text="Saved.").wait_for()
+            options.locator("#dala-engine-status", has_text="Using the browser engine.").wait_for()
             assert not worker.evaluate("() => globalThis.dalaExtension.serverAvailable()")
             options.reload()
             options.wait_for_function("document.querySelector('#dala-engine').value === 'browser'")
             options.close()
+            server_before = server.chromium_requests if server else None
+            direct_downloads = ChromiumDownloads(worker, article, scratch / "chromium" / "downloads")
+
+            def download_from_popup(popup, button, title, timeout=15):
+                before = direct_downloads.ids()
+                previous_pages = context.pages
+                popup.locator(button).click()
+                path = wait_for(lambda: direct_downloads.completed(before), timeout=timeout)
+                check_epub(path.read_bytes(), title)
+                wait_for(lambda: not worker.evaluate("chrome.offscreen.hasDocument()"))
+                new_pages = [page.url for page in context.pages if page not in previous_pages]
+                assert not new_pages, new_pages
+                if server:
+                    assert server.chromium_requests == server_before
 
             def open_popup():
                 popup = context.new_page()
@@ -266,12 +297,7 @@ def chromium_test(url, scratch):
             popup.get_by_text("Set a target language first.", exact=True).wait_for()
 
             popup.locator("#single-title").fill("Popup current page")
-            with context.expect_page() as converted:
-                popup.locator("#btn-download-single").click()
-            with converted.value.expect_download() as download:
-                converted.value.wait_for_load_state()
-            check_epub(download.value.path().read_bytes(), "Popup current page")
-            converted.value.close()
+            download_from_popup(popup, "#btn-download-single", "Popup current page")
 
             # The tab reloads after the former three-second timeout. The
             # background must reacquire its content script and use the new DOM.
@@ -285,16 +311,19 @@ def chromium_test(url, scratch):
                     location.reload()
                 }, 4500)
             }""")
-            with context.expect_page(timeout=35000) as converted:
-                popup.locator("#btn-download-single").click()
-            with converted.value.expect_download() as download:
-                converted.value.wait_for_load_state()
-            check_epub(download.value.path().read_bytes(), ARTICLE_TITLE)
-            saved_rows = converted.value.locator("#queue li").all_inner_texts()
-            converted.value.close()
+            download_from_popup(popup, "#btn-download-single", ARTICLE_TITLE, timeout=35)
+
+            queue_url = worker.evaluate("chrome.runtime.getURL('app/index.html')")
+            queue = context.new_page()
+            queue.goto(queue_url)
+            queue.locator("#queue li").first.wait_for()
+            saved_rows = queue.locator("#queue li").all_inner_texts()
+            queue.close()
 
             popup = open_popup()
+            worker.evaluate("chrome.storage.local.set({browserOpenBlocked:false})")
             article.set_content('<title>Museum</title><article></article><form id="challenge-form"></form>')
+            before_downloads = direct_downloads.ids()
             before = time.monotonic()
             with context.expect_page(timeout=35000) as converted:
                 popup.locator("#btn-download-single").click()
@@ -304,7 +333,9 @@ def chromium_test(url, scratch):
             assert time.monotonic() - before >= 19
             # A failed capture must leave the earlier successful queue intact.
             assert converted.value.locator("#queue li").all_inner_texts() == saved_rows
+            assert direct_downloads.ids() == before_downloads
             converted.value.close()
+            worker.evaluate("chrome.storage.local.remove('browserOpenBlocked')")
             article.reload()
 
             popup = open_popup()
@@ -314,11 +345,7 @@ def chromium_test(url, scratch):
             popup.get_by_text("Paste or edit URLs", exact=True).click()
             popup.locator("#queue-editor").fill(url + "\n" + url + "?second=1")
             popup.locator("#bundle-title").fill("Popup queue bundle")
-            with context.expect_page() as converted:
-                popup.locator("#btn-download-bundle").click()
-            with converted.value.expect_download() as download:
-                converted.value.wait_for_load_state()
-            check_epub(download.value.path().read_bytes(), "Popup queue bundle")
+            download_from_popup(popup, "#btn-download-bundle", "Popup queue bundle")
         finally:
             context.close()
 
@@ -433,11 +460,11 @@ def firefox_test(url, scratch):
                     ],
                 }])
                 try:
-                    wait_for(lambda: len(client.call("WebDriver:GetWindowHandles")) > len(before))
                     epub = wait_for(lambda: next(iter(downloads.glob("*.epub")), None))
                 except AssertionError as error:
                     raise AssertionError((scratch / "firefox.log").read_text()) from error
                 wait_for(lambda: zipfile.is_zipfile(epub))
+                assert len(client.call("WebDriver:GetWindowHandles")) == len(before)
                 check_epub(epub.read_bytes())
         finally:
             process.terminate()
@@ -453,8 +480,10 @@ if __name__ == "__main__":
             url = f"http://127.0.0.1:{server.server_port}/article"
             try:
                 with concurrent.futures.ThreadPoolExecutor(2) as executor:
-                    tests = [(test.__name__, executor.submit(test, url, scratch))
-                             for test in (chromium_test, firefox_test)]
+                    tests = [
+                        ("chromium_test", executor.submit(chromium_test, url, scratch, server)),
+                        ("firefox_test", executor.submit(firefox_test, url, scratch)),
+                    ]
                     for name, result in tests:
                         result.result()
                         print(f"{name}: verified the page bridge and downloaded an EPUB containing the rendered page")
