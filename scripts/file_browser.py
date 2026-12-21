@@ -171,7 +171,8 @@ class Browser:
         popup.evaluate("tab => { currentTab = tab; }", tab)
         popup.locator("#single-title").fill(tab.get("title", ""))
         popup.locator("#btn-download-single").click()
-        deadline = monotonic() + 10
+        # The extension waits up to 20 seconds in a live verification tab.
+        deadline = monotonic() + 35
         while monotonic() < deadline:
             for page in self.context.pages:
                 if page.url.split("?", 1)[0] == app_url:

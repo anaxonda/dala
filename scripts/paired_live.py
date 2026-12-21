@@ -47,7 +47,7 @@ def bookmark(url, folder, data):
                 downloaded.save_as(target)
                 downloaded.delete()
             finally:
-                if not article.is_closed():
+                if not article.is_closed() and data["handoff"] != "verification":
                     data["loader"] = article.evaluate("window.loaderStatus || 'unknown'")
             with ZipFile(target) as book:
                 if book.testzip() or book.read("mimetype").strip() != b"application/epub+zip":

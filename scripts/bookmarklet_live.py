@@ -103,6 +103,11 @@ def run_master(checkout, profile, url, target):
 def handoff(app, article, data, work):
     deadline = monotonic() + 150
     while not app.locator("#queue li").count():
+        check = article.locator("[data-dala-check]")
+        if check.count():
+            data["handoff"] = "verification"
+            data["loader"] = "not requested"
+            raise RuntimeError(check.first.inner_text(timeout=2000))
         if monotonic() > deadline:
             raise TimeoutError("No page reached the queue")
         save = article.get_by_text("Save page for Dala", exact=True)

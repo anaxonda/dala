@@ -1,3 +1,4 @@
+import {verificationAdvice} from "./verification.ts"
 import { linkedQueue, storyTarget } from "./linked.ts"
 import { isSetupPage, setupAdvice } from "./setup-page.ts"
 import type { ExtensionJob } from './extension-options.ts'
@@ -593,7 +594,9 @@ async function start(){
   if(!value) throw Error('This page has expired. Add the page again.')
   const job:ExtensionJob|undefined='captures' in value?value:undefined
   const incoming=job?.captures ?? value
-  const pages:Queued[]=Array.isArray(incoming)?incoming:[incoming]
+  const received:(Queued & {verification?:boolean})[]=Array.isArray(incoming)?incoming:[incoming]
+  const pages=received.filter(page=>!page.verification)
+  const checked=received.filter(page=>page.verification)
   if(job?.title) $('title').value=job.title
   if(job?.options){
     if(job.options.forumPages || job.options.maxForumPages) job.options.forum=true
@@ -607,6 +610,10 @@ async function start(){
   }
   await storage.remove(key)
   history.replaceState(null,'',location.pathname)
+  if(checked.length){
+    const skipped=checked.map(page=>page.url).join(', ')
+    return status(verificationAdvice+(received.length>1?' Check required for '+skipped+'. Other pages are in the queue.':''))
+  }
   if(params.has('download')) await queueAction(async()=>{
     const options=form.read()
     const selected=options.feed?(await discoverFeedLinks(pages.map(p=>p.url),options,network)).map(url=>({url})):pages

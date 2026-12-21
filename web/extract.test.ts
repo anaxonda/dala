@@ -441,6 +441,23 @@ test("distinguishes a verification interstitial from an empty story and retries 
   const fetcher = async () => new Response("<title>Museum</title><article><p>Portable writing desks in the collection.</p></article>")
   const article = await extract({url, html, via:"extension"}, fetcher)
   assert.match(article.html, /writing desks/)
-  await assert.rejects(extract({url,html,via:"bookmarklet"},fetcher), /checking your browser/)
-  await assert.rejects(extract({url,html,via:"extension"},async()=>new Response(html,{status:403})), /checking your browser/)
+  await assert.rejects(extract({url,html,via:"bookmarklet"},fetcher), /wait for the check to finish/)
+  await assert.rejects(extract({url,html,via:"extension"},async()=>new Response(html,{status:403})), /wait for the check to finish/)
+})
+
+
+test("rejects verification copy and empty challenge shells without losing a real article", async () => {
+  const url = "https://example.org/feature"
+  for (const html of [
+    "<title>Verifying you are human...</title><p>Security check</p>",
+    "<h1>Verify you are human</h1><p>Please wait.</p>",
+    '<title>Museum</title><article></article><form id="challenge-form"></form>',
+    '<title>Museum</title><main><script src="/cdn-cgi/challenge-platform/x"></script></main>',
+  ]) {
+    await assert.rejects(extract({url,html}), /Open the page, wait for the check to finish, then add it again/)
+    await assert.rejects(extract({url,via:"extension"},async()=>new Response(html)), /wait for the check/)
+  }
+  const prose = "A museum article on verifying you are human. This paragraph is readable. ".repeat(4)
+  const result = await extract({url,html:'<title>Just a moment...</title><article><h1>Museum</h1><p>'+prose+'</p></article><form id="challenge-form"></form>'})
+  assert.match(result.html,/A museum article/)
 })

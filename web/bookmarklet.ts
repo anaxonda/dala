@@ -1,10 +1,24 @@
+import { verificationAdvice, verificationPending } from "./verification.ts"
 import { storyTarget } from "./linked.ts"
 import { storyTab } from "./story-tab.ts"
 import type { Capture } from './types.ts'
 
 // This function is serialized as the installed bookmark. Keep its handoff
 // compatible with future capture.js releases and the existing extension bridge.
-function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
+function loadCapture(offer:typeof storyTab, pending:typeof verificationPending, advice:string, site:string, asset?:string) {
+  // The publisher may block capture.js or isolate the tab from its opener.
+  // Show the advice here before reserving a popup or copying any challenge.
+  document.querySelector('[data-dala-check]')?.remove()
+  if(pending()){
+    const note=document.createElement('p')
+    note.setAttribute('role','alert')
+    note.setAttribute('data-dala-check','')
+    note.style.cssText='position:fixed;z-index:2147483647;top:0;left:0;right:0;background:white;color:black;font:16px system-ui;padding:12px'
+    note.textContent=advice
+    document.body.prepend(note)
+    setTimeout(()=>note.remove(),10000)
+    return
+  }
   const root=document.documentElement
   const id=crypto.getRandomValues(new Uint32Array(3)).join('-')
   function listen(tab:Window, origin:string, handler:(data:{ok?:boolean})=>void) {
@@ -94,7 +108,7 @@ function loadCapture(offer:typeof storyTab,site:string, asset?:string) {
 
 export function bookmarklet(site:string, asset?:URL){
   const args=asset?[site,asset.href]:[new URL('.',site).href]
-  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+args.map(arg=>JSON.stringify(arg)).join(',')+')'
+  const script='void ('+loadCapture.toString()+')('+storyTab.toString()+','+verificationPending.toString()+','+[verificationAdvice,...args].map(arg=>JSON.stringify(arg)).join(',')+')'
   // Keep the bookmark compact while protecting URL delimiters and stripped whitespace.
   return 'javascript:'+script.replace(/[?#%\t\r\n]/g,encodeURIComponent)
 }

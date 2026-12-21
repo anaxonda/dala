@@ -273,6 +273,34 @@ def chromium_test(url, scratch):
             check_epub(download.value.path().read_bytes(), "Popup current page")
             converted.value.close()
 
+            # The tab reloads after the former three-second timeout. The
+            # background must reacquire its content script and use the new DOM.
+            popup = open_popup()
+            article.set_content("<title>Just a moment...</title><main>Verifying you are human</main>")
+            popup.locator("#single-title").fill("Just a moment...")
+            article.evaluate("() => { setTimeout(() => location.reload(), 4500) }")
+            with context.expect_page(timeout=35000) as converted:
+                popup.locator("#btn-download-single").click()
+            with converted.value.expect_download() as download:
+                converted.value.wait_for_load_state()
+            check_epub(download.value.path().read_bytes(), ARTICLE_TITLE)
+            saved_rows = converted.value.locator("#queue li").all_inner_texts()
+            converted.value.close()
+
+            popup = open_popup()
+            article.set_content('<title>Museum</title><article></article><form id="challenge-form"></form>')
+            before = time.monotonic()
+            with context.expect_page(timeout=35000) as converted:
+                popup.locator("#btn-download-single").click()
+            converted.value.get_by_text(
+                "Open the page, wait for the check to finish, then add it again.", exact=True
+            ).wait_for()
+            assert time.monotonic() - before >= 19
+            # A failed capture must leave the earlier successful queue intact.
+            assert converted.value.locator("#queue li").all_inner_texts() == saved_rows
+            converted.value.close()
+            article.reload()
+
             popup = open_popup()
             popup.locator("#tab-queue").click()
             popup.locator("#btn-add-tab").click()

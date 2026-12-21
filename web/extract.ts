@@ -1,3 +1,4 @@
+import { verificationAdvice, verificationPending } from "./verification.ts"
 import { editorialAuthor, personalSiteName, publicationDetails, readableAuthor } from "./drivers/author.ts"
 import { extractForum, isForum, type ForumOptions } from "./drivers/forum.ts"
 import { extractGeneric, sanitizeArticle } from "./drivers/generic.ts"
@@ -52,7 +53,7 @@ export async function extract(capture: Capture, fetcher?: Fetcher, options: Extr
     if (article.html) return article
   }
   const article = await extractSource(capture, fetcher, linked, options)
-  if (/^(?:attention required!.*cloudflare|sorry, you have been blocked|just a moment|access denied|verify (?:you are|that you are) human)/i.test(article.title)) {
+  if (/^(?:attention required!.*cloudflare|sorry, you have been blocked|access denied)/i.test(article.title)) {
     throw new Error("The site blocked access. Open the article and add it after it loads.")
   }
   if (!article.html) throw new Error("No readable content found on this page.")
@@ -66,16 +67,17 @@ async function extractSource(
   const source = new URL(capture.url)
   const savedHtml = capture.html ?? capture.responses?.[source.href]
   let document = savedHtml ? parseHtml(savedHtml) : undefined
-  if (document && /^just a moment\b/i.test(document.title.trim()) && !document.querySelector("article p")) {
+  if (document && verificationPending(false,document)) {
     // The tab can still show the verification screen after a normal reload succeeds.
     // Only the extension can fetch on the user's selected cookie policy here.
     if (capture.via === "extension" && fetcher) {
       const fresh = await readResponse({url:source.href}, source.href, fetcher)
-      if (fresh) document = parseHtml(fresh)
+      if (fresh) {
+        document = parseHtml(fresh)
+        capture = {...capture, html:fresh}
+      }
     }
-    if (/^just a moment\b/i.test(document.title.trim())) {
-      throw Error("This site is checking your browser. Wait until the article appears, then add it again.")
-    }
+    if (verificationPending(true,document)) throw Error(verificationAdvice)
   }
   let article: Extracted | undefined
   const hn = source.hostname === "news.ycombinator.com" && source.pathname.replace(/\/$/, "") === "/item"
@@ -89,11 +91,12 @@ async function extractSource(
   if (!article?.html && !document) {
     const html = await readResponse(capture, source.href, fetcher)
     if (!html && capture.via === "extension" && !document) {
-      throw Error("The site did not return a page. Open it, wait for any verification to finish, then add it again.")
+      throw Error(verificationAdvice)
     }
     if (html) {
       capture = { ...capture, html }
       document = parseHtml(html)
+      if (verificationPending(false,document)) throw Error(verificationAdvice)
       if (hn) article = await extractHn(capture, document, linked, undefined, noComments)
       else if (reddit) article = await extractReddit(capture, document, linked, undefined, findLinked)
       else if (youtube) article = await extractYouTube(capture, document, fetcher)

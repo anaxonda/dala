@@ -1,3 +1,4 @@
+import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
 
@@ -32,22 +33,51 @@ import {extensionOptions} from '../extension-options.ts';
         }
     }
 
+    // A verification reload destroys the content script. Keep the deadline
+    // here and contact the same tab again, without refreshing or solving it.
     async function captureTab(tab) {
         if (!isPage(tab?.url)) return null;
+        const deadline = Date.now() + 20_000;
+        let waiting = false;
+        do {
+            const page = await readTab(tab, waiting);
+            if (page && !page.verification) {
+                if (waiting) page.recovered = true;
+                return page;
+            }
+            if (!waiting && !page) return {url: tab.url, via: "extension"};
+            waiting = true;
+            await new Promise(resolve => setTimeout(resolve, 500));
+        } while (Date.now() < deadline);
+        return {url: tab.url, via: "extension", verification: true};
+    }
+
+    async function readTab(tab, waiting) {
         try {
-            const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture"});
-            if (captured?.url === tab.url) return localCapture(tab.url, captured.html);
+            const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture", waiting});
+            if (captured?.url === tab.url) {
+                return captured.verification ? {verification: true} : localCapture(tab.url, captured.html);
+            }
+            if (waiting) return null;
         } catch {
             // Content scripts may be unavailable on existing tabs after an update.
         }
         try {
             if (globalThis.chrome?.scripting) {
+                const [check] = await chrome.scripting.executeScript({
+                    target: {tabId: tab.id}, func: verificationPending, args: [waiting]
+                });
+                if (check?.result) return {verification: true};
                 const [result] = await chrome.scripting.executeScript({
                     target: {tabId: tab.id},
                     func: () => [location.href, document.documentElement.outerHTML]
                 });
                 if (result?.result[0] === tab.url) return localCapture(tab.url, result.result[1]);
             } else {
+                const [pending] = await browser.tabs.executeScript(tab.id, {
+                    code: `(${verificationPending.toString()})(${waiting})`
+                });
+                if (pending) return {verification: true};
                 const [[url, html]] = await browser.tabs.executeScript(tab.id, {
                     code: "[location.href, document.documentElement.outerHTML]"
                 });
@@ -56,7 +86,7 @@ import {extensionOptions} from '../extension-options.ts';
         } catch {
             // The extension may have no script access on a restricted page.
         }
-        return {url: tab.url, via: "extension"};
+        return null;
     }
 
     async function openApp(mode, captures, title = '') {
@@ -95,7 +125,11 @@ import {extensionOptions} from '../extension-options.ts';
             if (!isPage(url)) continue;
             const tab = tabs.find(item => item.url === url);
             const page = captured?.url === url ? localCapture(url, captured.html) : await captureTab(tab);
-            if (page?.html && page.html.length <= remainingHtml) {
+            // Discard an automatically filled check-page title, never a custom one.
+            if (page?.recovered && !bundle && title === tab.title) title = "";
+            if (page?.verification) {
+                captures.push(page);
+            } else if (page?.html && page.html.length <= remainingHtml) {
                 remainingHtml -= page.html.length;
                 captures.push(page);
             } else {
@@ -130,6 +164,7 @@ import {extensionOptions} from '../extension-options.ts';
         if (!isPage(tab?.url)) throw new Error("Choose an HTTP or HTTPS page.");
         if (message.action === "dala-download-page") {
             const capture = await captureTab(tab);
+            if (capture?.verification) return openApp("download", capture);
             await downloadFromShortcut(tab.url, capture?.html || null, tab.id);
         } else {
             await openApp("add", await captureTab(tab));

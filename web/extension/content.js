@@ -1,3 +1,4 @@
+import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {prepareMedia} from "../media.ts";
 
@@ -45,10 +46,6 @@ import {prepareMedia} from "../media.ts";
         // The Substack footer hydrates after the article. A quick toolbar
         // click can otherwise lose all its portraits and counts.
         const url = location.href;
-        for (let i = 0; i < 12 && /^just a moment\b/i.test(document.title.trim()); i++) {
-            await new Promise(resolve => setTimeout(resolve, 250));
-            if (location.href !== url) throw new Error("Page changed during capture");
-        }
         if (location.hostname.endsWith(".wikipedia.org") && document.querySelector(".geo-inline")) {
             for (let i = 0; i < 20 && !document.querySelector(".wmamapbutton"); i++) {
                 await new Promise(resolve => setTimeout(resolve, 150));
@@ -107,6 +104,10 @@ import {prepareMedia} from "../media.ts";
 
     browser.runtime.onMessage.addListener((message, sender, respond) => {
         if (message.action !== "dala-capture") return;
+        if (verificationPending(message.waiting)) {
+            respond({url: location.href, verification: true});
+            return;
+        }
         capturePage().then(respond, () => respond(null));
         return true; // Keep the Chrome message channel open until capture finishes.
     });
