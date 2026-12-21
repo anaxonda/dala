@@ -34,8 +34,23 @@ await writeFile(dir+'/reader.js',readerScript)
 const lib = dir + '/lib'
 await mkdir(lib,{recursive:true})
 await copyFile(dir+'/capture.js',lib+'/capture.js')
+// PDF.js's legacy build covers typed arrays and Map, but both realms
+// still need Promise.withResolvers before the module initializes.
+const promiseFallback = `
+if (typeof Promise.withResolvers !== 'function') {
+  Object.defineProperty(Promise, 'withResolvers', {
+    configurable: true, writable: true,
+    value: function withResolvers() {
+      let resolve, reject
+      const promise = new this((res, rej) => { resolve = res; reject = rej })
+      return {promise, resolve, reject}
+    }
+  })
+}
+`
 for(const file of ['pdf.min.mjs','pdf.worker.min.mjs']){
-  await copyFile('node_modules/pdfjs-dist/build/'+file,lib+'/'+file)
+  const source = await readFile('node_modules/pdfjs-dist/legacy/build/'+file,'utf8')
+  await writeFile(lib+'/'+file,promiseFallback+source)
 }
 await copyFile('node_modules/pdfjs-dist/LICENSE',lib+'/pdfjs-LICENSE.txt')
 await copyFile('bookmarklet-test.html',lib+'/bookmarklet-test.html')

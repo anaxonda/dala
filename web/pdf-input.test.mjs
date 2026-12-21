@@ -26,16 +26,35 @@ function fixture(text){
   return Buffer.from(pdf+xref+'trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n'+pdf.length+'\n%%EOF\n')
 }
 
-test('Dropped, pasted and handed-off PDFs use a local parser and worker',async()=>{
+function removeModernPdfApis(){
+  delete Uint8Array.prototype.toHex
+  delete Uint8Array.fromHex
+  delete Uint8Array.prototype.toBase64
+  delete Uint8Array.fromBase64
+  delete Promise.withResolvers
+  delete Map.prototype.getOrInsert
+  delete Map.prototype.getOrInsertComputed
+}
+
+test('Dropped, pasted and handed-off PDFs use a local parser and worker without newer browser APIs',async()=>{
+  const workerSource=await readFile('build/site/lib/pdf.worker.min.mjs','utf8')
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || '/usr/bin/chromium',headless:true})
   try {
     const page=await browser.newPage()
+    await page.addInitScript(removeModernPdfApis)
     const workers=[]
     page.on('worker',w=>workers.push(w.url()))
     await page.route('**/*',route=>{
       const url=new URL(route.request().url())
       if(url.hostname!=='example.org') return route.abort()
       if(url.pathname==='/paper.pdf') return route.fulfill({contentType:'application/pdf',body:fixture(true)})
+      if(url.pathname==='/lib/pdf.worker.min.mjs') return route.fulfill({
+        contentType:'text/javascript',
+        // PDF.js imports this module on the page if worker setup fails.
+        body:`if (typeof document !== 'undefined') throw new Error('PDF worker ran on the page');
+(${removeModernPdfApis})();
+${workerSource}`,
+      })
       return route.fulfill({path:'build/site'+(url.pathname==='/'?'/index.html':url.pathname)})
     })
     await page.goto('https://example.org/')

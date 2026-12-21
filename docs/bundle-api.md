@@ -48,7 +48,7 @@ Handle Error objects by `code` and show `message`. Codes include `cors`, `url`, 
 
 ## PDF input
 
-Vendor [pdf.min.mjs](https://anaxonda.github.io/dala/lib/pdf.min.mjs), [pdf.worker.min.mjs](https://anaxonda.github.io/dala/lib/pdf.worker.min.mjs) and [pdfjs-LICENSE.txt](https://anaxonda.github.io/dala/lib/pdfjs-LICENSE.txt) beside `dala.js`. These are Mozilla PDF.js 6.5.438 under Apache-2.0. Serve both modules with a JavaScript MIME type and permit `script-src 'self'` and `worker-src 'self'`. Dala loads them only for PDF input. Parse in the browser window so PDF.js can start its own same-origin worker. The resulting capture can be sent to a book-building worker.
+Vendor [pdf.min.mjs](https://anaxonda.github.io/dala/lib/pdf.min.mjs), [pdf.worker.min.mjs](https://anaxonda.github.io/dala/lib/pdf.worker.min.mjs) and [pdfjs-LICENSE.txt](https://anaxonda.github.io/dala/lib/pdfjs-LICENSE.txt) beside `dala.js`. These are Mozilla PDF.js 6.5.438 under Apache-2.0. Use the Dala copies of both modules together. They include the legacy build for browsers without Uint8Array.toHex or Map.getOrInsert and add Promise.withResolvers when missing in the page or worker. Serve both modules with a JavaScript MIME type and permit `script-src 'self'` and `worker-src 'self'`. Dala loads them only for PDF input. Parse in the browser window so PDF.js can start its own same-origin worker. The resulting capture can be sent to a book-building worker.
 
 ```js
 const capture = await dala.fromPdf(await file.arrayBuffer(), {

@@ -1,3 +1,7 @@
+## 2026-12-21 UTC · Publisher toast and PDF compatibility ready for Pages
+
+Both PDF.js modules use the legacy build with a guarded Promise.withResolvers fallback. TypeScript, the engine suite and npm run test:pdf passed. Headless Chromium extracted text with seven newer APIs removed from the page and worker. The test blocks page-side worker fallback. Both owner test builds match the site's PDF modules and license. Android Chromium 131 still needs a device check. Publishing with the checkpointed toast.
+
 ## 2026-12-21 · Logout checkpoint · browser-engine WIP 387d92b
 
 **Unpublished.** The publisher toast is finished locally on top of 7a9d9cb. Both checkpoint commits skip CI. Live pin remains `42a50d3cbcdfcd49900f2aee2c7867b793058d17`. No merge, GUI, ChatGPT app or live Google translation. Preserve parity-out. Check /home before resuming and stop below 2 GiB (24 GiB free at logout). No running tests to resume.
