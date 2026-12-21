@@ -3,5 +3,5 @@
     "strict": true, "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true
   },
-  "include": ["*.ts", "drivers", "vendor", "extension/url-engine*.ts"]
+  "include": ["*.ts", "drivers", "vendor", "extension/url-engine*.ts", "extension/relay*.ts"]
 }

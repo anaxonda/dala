@@ -1,6 +1,7 @@
 import { withSummary } from "./capture-summary.ts"
 import { bookmarklet as buildBookmarklet, receiveCapture } from './bookmarklet.ts'
 import type { Capture } from './types.ts'
+export { defaultRelayConfig, validateRelayConfig } from './relay-config.ts'
 
 /** Install from an absolute HTTP(S) shell address. The capture script ships beside this module. */
 export function bookmarklet(siteUrl:string|URL):string {

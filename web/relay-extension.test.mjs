@@ -9,7 +9,7 @@ import {chromium} from "playwright"
 
 const site = "https://anaxonda.github.io"
 const helper = site+"/dala/relay.html"
-const worker = "https://dala-page-relay.edibilia.workers.dev"
+const custom = {url:"https://reader-relay.example.org", turnstileSiteKey:"0x4AAAAAAAAAAAAAAAAAAAAA"}
 const publisher = "https://www.smithsonianmag.com"
 const article = publisher+"/history/relay-article-180980010/"
 const picture = publisher+"/history/relay-article-180980010/illustration.png"
@@ -19,7 +19,11 @@ const publisherCheck = '<html><head><title>Just a moment...</title></head><body>
 const story = '<html><head><title>Smithsonian public article</title></head><body><article><h1>Smithsonian public article</h1><p>This article explains a small historical discovery and includes enough readable text to demonstrate a complete result from a public archive.</p><figure><img src="illustration.png" alt="Illustration"></figure></article></body></html>'
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z5c8AAAAASUVORK5CYII=","base64")
 
-for (const archived of [false,true]) test("Smithsonian extension fallback · "+(archived?"archived":"live"), async () => {
+for (const mode of ["live","archived","custom"]) test("Smithsonian extension fallback · "+mode, async () => {
+  const archived = mode === "archived"
+  const config = mode === "custom" ? custom : {url:"https://dala-page-relay.edibilia.workers.dev",turnstileSiteKey:"0x4AAAAAAG6ASs5Z4FZo_YJb"}
+  const worker = config.url
+  const expectedHelper = mode === "custom" ? helper+"#"+new URLSearchParams(config) : helper
   const profile = await mkdtemp(join(tmpdir(),"dala-relay-extension-"))
   const context = await chromium.launchPersistentContext(profile,{
     executablePath:process.env.CHROMIUM || "/usr/bin/chromium",headless:true,
@@ -33,9 +37,9 @@ for (const archived of [false,true]) test("Smithsonian extension fallback · "+(
     const helperTab = new Promise(resolve => {openHelper=resolve})
     const checkHelper = page => {
       page.on("framenavigated", frame => {
-        if (frame === page.mainFrame() && frame.url() === helper) openHelper(page)
+        if (frame === page.mainFrame() && frame.url() === expectedHelper) openHelper(page)
       })
-      if (page.url() === helper) openHelper(page)
+      if (page.url() === expectedHelper) openHelper(page)
     }
     context.on("page",checkHelper)
     for (const page of context.pages()) checkHelper(page)
@@ -61,6 +65,7 @@ for (const archived of [false,true]) test("Smithsonian extension fallback · "+(
         return route.fulfill({contentType:"text/javascript",body:`
           window.turnstile = {
             render(node, options) {
+              if (options.sitekey !== ${JSON.stringify(config.turnstileSiteKey)}) throw Error("Wrong site key")
               if (options.action !== "dala_relay") throw Error("Wrong action")
               setTimeout(() => options.callback("mock-proof"), 10)
               return "mock-widget"
@@ -96,6 +101,8 @@ for (const archived of [false,true]) test("Smithsonian extension fallback · "+(
     })
     const background = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker")
     const id = new URL(background.url()).host
+    if (mode === "custom") await background.evaluate(config =>
+      chrome.storage.local.set({dalaRelay:{enabled:true,...config}}), config)
     const publisherTab = await context.newPage()
     await publisherTab.goto(article)
     const app = await context.newPage()

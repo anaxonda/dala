@@ -169,3 +169,46 @@ test('usage is read-only, public, rate limited and independent of relay enableme
   }
   assert.equal(db.prepare('SELECT used FROM budget').get().used,20000)
 })
+
+test('custom deployments require their configured origin and verification hostname', async t => {
+  const env = {
+    ENABLED:'yes', SESSION_KEY:crypto.randomUUID(), TURNSTILE_SECRET:crypto.randomUUID(),
+    ALLOWED_ORIGIN:'https://reader.example.org', TURNSTILE_HOSTNAME:'proof.example.org',
+    PER_IP:{limit:async()=>({success:true})},
+  }
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  let hostname = 'anaxonda.github.io'
+  let verifications = 0
+  globalThis.fetch = async address => {
+    assert.equal(address, 'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+    verifications++
+    return Response.json({success:true, hostname, action:'dala_relay'})
+  }
+  const request = (path, origin, token = 'proof', init) => new Request('https://worker.invalid/' + path, {
+    ...init, headers:{Origin:origin, 'CF-Connecting-IP':'192.0.2.2', Authorization:'Bearer ' + token, ...init?.headers},
+  })
+  const denied = await relay(request('session', origin), env)
+  assert.equal(denied.status, 403)
+  assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null)
+  assert.equal(verifications, 0)
+  const preflight = await relay(request('session', env.ALLOWED_ORIGIN, 'proof', {
+    method:'OPTIONS', headers:{'Access-Control-Request-Method':'GET'},
+  }), env)
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), env.ALLOWED_ORIGIN)
+  const wrongHostname = await relay(request('session', env.ALLOWED_ORIGIN), env)
+  assert.equal(wrongHostname.status, 403)
+  assert.equal(wrongHostname.headers.get('X-Relay-Error'), 'verification')
+  hostname = env.TURNSTILE_HOSTNAME
+  const session = await relay(request('session', env.ALLOWED_ORIGIN), env)
+  assert.equal(session.status, 200)
+  const {token} = await session.json()
+  const moved = 'https://other.example.org'
+  const path = '?url=' + encodeURIComponent(url)
+  const invalidToken = await relay(request(path, moved, token), {...env, ALLOWED_ORIGIN:moved})
+  assert.equal(invalidToken.status, 401)
+  assert.equal(invalidToken.headers.get('X-Relay-Error'), 'session')
+  assert.equal((await relay(request('session', 'null'), {...env, ALLOWED_ORIGIN:'null'})).status, 403)
+  assert.equal(verifications, 2)
+})

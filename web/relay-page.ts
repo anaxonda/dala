@@ -1,14 +1,23 @@
 import { relayConnection, RelayError } from "./relay.ts"
 import { binaryLimit, relayPage, type PublicReply } from "./relay-bridge.ts"
-import { relayConfig } from "./relay-config.ts"
+import { defaultRelayConfig, validateRelayConfig } from "./relay-config.ts"
 
-if (location.href === relayPage && relayConfig.url && relayConfig.turnstileSiteKey) {
+const address = location.href
+if (address.split("#")[0] === relayPage && window.top === window) {
+  const relayConfig = location.hash
+    ? validateRelayConfig(Object.fromEntries(new URLSearchParams(location.hash.slice(1))))
+    : defaultRelayConfig
+  // Narrow HTTPS connections to the selected endpoint before handling requests.
+  const policy = document.createElement("meta")
+  policy.httpEquiv = "Content-Security-Policy"
+  policy.content = "connect-src " + new URL(relayConfig.url).origin
+  document.head.append(policy)
   const relay = relayConnection(relayConfig)
   const controller = new AbortController()
   const status = document.getElementById("status")!
   window.addEventListener("pagehide", () => controller.abort(), {once:true})
   window.addEventListener("message", async event => {
-    if (event.source !== window || event.origin !== location.origin || event.data?.type !== "dala:relay-request") return
+    if (location.href !== address || event.source !== window || event.origin !== location.origin || event.data?.type !== "dala:relay-request") return
     const {id, url} = event.data
     if (typeof id !== "string" || typeof url !== "string") return
     const send = (message: object) => window.postMessage({type:"dala:relay-result",id,...message}, location.origin)

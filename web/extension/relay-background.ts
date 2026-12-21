@@ -1,3 +1,4 @@
+import {helperAddress} from "./relay-settings.ts"
 import { helperPort, relayPage, relayPort, type PublicReply } from "../relay-bridge.ts"
 import { relayEligible } from "../relay.ts"
 
@@ -17,7 +18,7 @@ async function timeLimit<T>(promise:Promise<T>, ms:number):Promise<T | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([promise, new Promise<undefined>(resolve => {
-      timer = setTimeout(resolve,ms)
+      timer = setTimeout(() => resolve(undefined),ms)
     })])
   } finally {
     clearTimeout(timer)
@@ -71,6 +72,11 @@ api.runtime.onConnect.addListener((client: any) => {
   })
 
   async function openHelper() {
+    const address = await helperAddress(api.storage.local)
+    if (!address) {
+      stopReason = "disabled"
+      throw new Error("Relay disabled")
+    }
     signal.throwIfAborted()
     const tab = await api.tabs.create({active:true})
     helperTab = tab.id
@@ -78,11 +84,11 @@ api.runtime.onConnect.addListener((client: any) => {
       await api.tabs.remove(tab.id).catch(() => {})
       signal.throwIfAborted()
     }
-    await api.tabs.update(tab.id,{url:relayPage})
+    await api.tabs.update(tab.id,{url:address})
     for (let attempt = 0; attempt < 40; attempt++) {
       signal.throwIfAborted()
       const ready = await api.tabs.get(tab.id)
-      if (ready.url === relayPage && ready.status === "complete") {
+      if (ready.url === address && ready.status === "complete") {
         const connected = api.tabs.connect(tab.id, {name:helperPort,frameId:0})
         const accepted = await new Promise<boolean>(resolve => {
           const timeout = setTimeout(() => resolve(false), 500)
@@ -117,7 +123,7 @@ api.runtime.onConnect.addListener((client: any) => {
     try { target = new URL(url) } catch { return }
     requests.set(id, true)
     try {
-      if (target.href === relayPage || !relayEligible(target)) return reply(id, {reason:"unavailable"})
+      if (target.href.split("#")[0] === relayPage || !relayEligible(target)) return reply(id, {reason:"unavailable"})
       if (existing) return reply(id, {reply:await readPublisher(target, signal, true)})
       if (publisher && allowOpen) {
         const page = await readPublisher(target, signal)

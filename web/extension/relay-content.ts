@@ -1,12 +1,15 @@
+import {helperAddress} from "./relay-settings.ts"
 import { binaryDataLength, helperPort, relayPage } from "../relay-bridge.ts"
 
-const runtime = (globalThis as any).browser?.runtime?.onConnect ? (globalThis as any).browser.runtime : (globalThis as any).chrome.runtime
-if (location.href === relayPage && window === window.top) {
+const api = (globalThis as any).browser?.runtime?.onConnect ? (globalThis as any).browser : (globalThis as any).chrome
+const runtime = api.runtime
+const address = location.href
+if (address.split("#")[0] === relayPage && window === window.top) {
   runtime.onConnect.addListener((port: any) => {
-    if (port.name !== helperPort || port.sender?.id !== runtime.id || location.href !== relayPage) return
+    if (port.name !== helperPort || port.sender?.id !== runtime.id || location.href !== address) return
     const outstanding = new Set<string>()
     const listener = (event: MessageEvent) => {
-      if (location.href !== relayPage || event.source !== window || event.origin !== location.origin ||
+      if (location.href !== address || event.source !== window || event.origin !== location.origin ||
           event.data?.type !== "dala:relay-result" || !outstanding.delete(event.data.id)) return
       const {reply, reason} = event.data
       const {contentType, finalUrl, source, html, image, pdf} = reply ?? {}
@@ -31,10 +34,13 @@ if (location.href === relayPage && window === window.top) {
     window.addEventListener("message", listener)
     port.onDisconnect.addListener(() => window.removeEventListener("message", listener))
     port.onMessage.addListener(({id, url}: {id:string,url:string}) => {
-      if (location.href !== relayPage || typeof id !== "string" || typeof url !== "string") return
+      if (location.href !== address || typeof id !== "string" || typeof url !== "string") return
       outstanding.add(id)
       window.postMessage({type:"dala:relay-request", id, url}, location.origin)
     })
-    port.postMessage({ready:true})
+    void helperAddress(api.storage.local).then(expected => {
+      if (expected !== address || location.href !== address) return port.disconnect()
+      port.postMessage({ready:true})
+    }).catch(() => port.disconnect())
   })
 }

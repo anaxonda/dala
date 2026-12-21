@@ -172,15 +172,20 @@ Dala’s public queue tries anonymous direct browser requests first. If a public
 An approved site with its own relay endpoint and Turnstile site key can use the same browser-window fetcher. Share one instance across capture and export to reuse its short-lived session.
 
 ```js
-const fetcher = dala.relay({
+const config = dala.validateRelayConfig({
   url: relayUrl,
-  turnstileSiteKey,
+  turnstileSiteKey: siteKey
+})
+const fetcher = dala.relay({
+  ...config,
   onSource({url, finalUrl, timestamp}) { showSnapshotDate(url, timestamp) },
   onError(error) { showRelayMessage(error.message) }
 })
-const page = await dala.capture(url, {fetcher, signal})
+const page = await dala.capture(articleUrl, {fetcher, signal})
 const {epub, omitted} = await dala.makeEpub([page], {fetcher, signal})
 ```
+
+`dala.defaultRelayConfig` contains the shared Worker's address and public site key. `validateRelayConfig({url, turnstileSiteKey})` returns the normalized configuration or throws an Error. Enter the HTTPS Worker address without credentials, a query or a fragment. Use the public site key from the Turnstile widget. The check validates the format.
 
 If the shell has already explained the public relay and obtained permission, it can pass these additional options.
 
@@ -201,3 +206,5 @@ Only the boolean `true` skips the built-in notice and buttons. Turnstile still r
 The callback timestamp uses the Wayback `YYYYMMDDhhmmss` format in UTC. The fetcher exposes the destination in `Response.url` for resolving relative links. Allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`, plus the relay and publishers in `connect-src`. [Cloudflare Turnstile CSP requirements](https://developers.cloudflare.com/turnstile/reference/content-security-policy/) Pass the job’s signal to let the user cancel the prompt or in-flight request. Public requests omit cookies and referrers. HN’s public API stays direct. The fetcher skips relaying local addresses and URLs that contain common credential parameters. Translation and summary requests go through their configured providers.
 
 The browser extension first checks an open article tab and tries a direct request with the selected cookie setting. In browser-only mode, **Open blocked pages in a new tab** lets Dala wait briefly on the publisher, then open one public relay tab for the job if needed. That tab asks for consent and can be closed to skip the relay. The extension sends only the public URL to the relay tab and receives the returned page or picture. Publisher cookies and the relay session stay in their respective browser contexts. The queue identifies pages supplied by the public relay or a dated Wayback snapshot.
+
+In the extension's **Relay** settings, turn relay fallback off or enter your own Worker address and Turnstile site key, then save. **Use the default** immediately restores and enables the shared relay. **Test** checks the entered Worker's `/usage` endpoint and shows whether the Worker is enabled and how much of its UTC daily budget it has used. [Run your own relay](https://github.com/anaxonda/dala/blob/browser-engine/docs/own-relay.md)

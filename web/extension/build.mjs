@@ -43,6 +43,23 @@ let optionsHtml = replaceRequired(
       <span role="status" id="dala-open-blocked-status"></span>
     </section>
     <section class="row">
+      <h2>Relay</h2>
+      <fieldset id="dala-relay-settings" disabled>
+        <label><input id="dala-relay-enabled" type="checkbox"> Use a relay for blocked public pages</label>
+        <label for="dala-relay-url">Worker address</label>
+        <input id="dala-relay-url" type="url" autocomplete="off" spellcheck="false">
+        <label for="dala-relay-site-key">Turnstile site key</label>
+        <input id="dala-relay-site-key" type="text" autocomplete="off" spellcheck="false">
+        <div>
+          <button type="button" id="save-dala-relay">Save relay settings</button>
+          <button type="button" id="reset-dala-relay">Use the default</button>
+          <button type="button" id="test-dala-relay">Test</button>
+          <span role="status" id="dala-relay-status"></span>
+        </div>
+      </fieldset>
+      <p class="hint">The shared relay is free and has a daily limit for everyone. Please don't use it for bulk downloads; for heavy use, <a href="https://github.com/anaxonda/dala/blob/browser-engine/docs/own-relay.md" target="_blank" rel="noopener noreferrer">run your own</a>.</p>
+    </section>
+    <section class="row">
       <h2>Anthropic</h2>
       <fieldset id="dala-anthropic-settings" disabled>
         <label><input id="dala-anthropic-enabled" type="checkbox"> Use Anthropic for browser AI</label>
@@ -62,7 +79,7 @@ let optionsHtml = replaceRequired(
         placeholder="https://example.org/reading/" disabled></textarea>
       <div><button type="button" id="save-dala-sites" disabled>Save sites</button> <span role="status" id="dala-sites-status"></span></div>
     </section>`
-).replace("</body>", footer + '<script src="engine-options.js"></script><script src="sites-options.js"></script><script src="anthropic-options.js"></script></body>');
+).replace("</body>", footer + '<script src="engine-options.js"></script><script src="relay-options.js"></script><script src="sites-options.js"></script><script src="anthropic-options.js"></script></body>');
 
 optionsHtml = replaceRequired(optionsHtml, "</style>", ".server-option-offline { opacity: 0.65; }\n  </style>");
 optionsHtml = replaceRequired(optionsHtml, '<label for="opt-save-folder">Save Folder</label>',
@@ -150,6 +167,11 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
         build({
             entryPoints: [fileURLToPath(new URL("anthropic-options.js", shared))],
             outfile: fileURLToPath(new URL("anthropic-options.js", output)),
+            bundle: true, format: "iife", target: "es2022", minify: true
+        }),
+        build({
+            entryPoints: [fileURLToPath(new URL("relay-options.js", shared))],
+            outfile: fileURLToPath(new URL("relay-options.js", output)),
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
         writeFile(new URL("popup.html", output), popupHtml),

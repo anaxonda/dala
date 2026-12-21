@@ -4,6 +4,8 @@
 
 The public endpoint is `https://dala-page-relay.edibilia.workers.dev`. Its public Turnstile site key is `0x4AAAAAAG6ASs5Z4FZo_YJb`. Both Dala and epub-tools share the origin `https://anaxonda.github.io`. The relay accepts that origin only for publisher reads and sessions. It cannot isolate different Pages projects on that origin.
 
+To use another Worker, see [Run your own relay](own-relay.md). The extension reads the selected Worker and public site key from its settings. The helper tab receives these in its URL fragment. Its content script checks the address against extension storage before accepting requests. Web page messages cannot set or replace the relay. The extension defaults to the shared Worker. Its on/off switch does not change the hosted Dala site.
+
 ## Turn it off
 
 In Workers & Pages select **dala-page-relay → Settings → Variables and Secrets**. Set the text variable `ENABLED` to `no` and deploy the change. Publisher and session requests then return HTTP 503 with `X-Relay-Error: disabled` before verification or publisher traffic. Set it to `yes` to resume. Do not delete the Durable Object to pause traffic. Direct reads still work. Removing the public site configuration disables that client alone.

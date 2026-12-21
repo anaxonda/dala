@@ -1,3 +1,7 @@
+## 2026-12-21 UTC · Read-only relay monitoring live
+
+Worker commit `7de9510820782ce89d9e8cb6b757506c429cad32`, deployment `36b8f768-4814-4a7a-9b94-dcccf6c484f1`. [GET /usage](relay.md#daily-usage) returned `{"day":"2026-12-21","used":18,"limit":20000,"enabled":true}` twice after an initial 503 during rollout. No Origin or grant required. No CORS header, no-store, same rate binding. Rejected missing origin (403), missing session or proof (401) and invalid proof (403). Both secrets, DailyBudget namespace and ENABLED=yes preserved.
+
 ## 2026-12-21 UTC · Approved-site URL capture published
 
 [Pages deployment](https://github.com/anaxonda/dala/actions/runs/50921125732) and both owner test extensions use `2792e0b582f872d42402dda14015aa09e419349a`. All six live files matched the build. Check for `capture-url` before [calling extensionCapture](bundle-api.md#capture-a-url-with-the-extension). No tab creation or relay calls. Direct redirects and PDF input are unsupported on this path. Approve only trusted sites. DNS checks send hostnames to Cloudflare.

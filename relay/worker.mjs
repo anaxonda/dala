@@ -1,5 +1,6 @@
 // Public relay. No cookies, request logging or test credentials.
-const origin = 'https://anaxonda.github.io'
+const defaultOrigin = 'https://anaxonda.github.io'
+const defaultHostname = 'anaxonda.github.io'
 const dailyLimit = 20000
 const agent = 'ArticleReader/1.0'
 const fail = (status, reason) => { throw {status, reason} }
@@ -74,7 +75,7 @@ export class DailyBudget {
   }
 }
 
-async function session(env, ip, token) {
+async function session(env, origin, ip, token) {
   const enc = new TextEncoder()
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SESSION_KEY),
     {name:'HMAC', hash:'SHA-256'}, false, ['sign','verify'])
@@ -114,7 +115,15 @@ async function usage(request, env) {
 
 export async function relay(request, env) {
   if (new URL(request.url).pathname === '/usage') return usage(request, env)
-  if(request.headers.get('Origin')!==origin) return new Response(null,{status:403})
+  const origin = env.ALLOWED_ORIGIN ?? defaultOrigin
+  const hostname = env.TURNSTILE_HOSTNAME ?? defaultHostname
+  if (request.headers.get('Origin') !== origin) return new Response(null, {status:403})
+  try {
+    const reader = new URL(origin)
+    if (reader.protocol !== 'https:' || reader.origin !== origin) return new Response(null, {status:403})
+  } catch {
+    return new Response(null, {status:403})
+  }
   const headers=new Headers({
     'Access-Control-Allow-Origin':origin,
     'Access-Control-Expose-Headers':'X-Relay-Source, X-Relay-Requests, X-Relay-Error, X-Relay-Final',
@@ -194,13 +203,13 @@ export async function relay(request, env) {
       const validation=await json('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
         method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:bearer})
       })
-      if (!validation.success || validation.hostname!=='anaxonda.github.io' ||
+      if (!validation.success || !hostname || validation.hostname!==hostname ||
           validation.action!=='dala_relay') fail(403,'verification')
       headers.set('Content-Type','application/json')
-      return respond(JSON.stringify(await session(env,ip)),200)
+      return respond(JSON.stringify(await session(env,origin,ip)),200)
     }
     const source = target(url.searchParams.get('url'))
-    if (!await session(env,ip,bearer)) fail(401,'session')
+    if (!await session(env,origin,ip,bearer)) fail(401,'session')
     const budget = env.BUDGET.get(env.BUDGET.idFromName('global'))
     const reserved = await budget.fetch('https://budget.invalid/')
     if (reserved.status===429) fail(429,'daily')
