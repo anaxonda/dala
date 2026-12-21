@@ -1,6 +1,6 @@
 import type { Capture, Fetcher } from "../types.ts"
 import {
-  articleTitle, commentsHtml, escapeHtml, hostMatches, meta, parseJson, plainText, readJson,
+  articleTitle, commentsHtml, escapeHtml, hostMatches, meta, parseHtml, parseJson, plainText, readJson, webUrl,
 } from "./shared.ts"
 import type { Comment, Extracted } from "./shared.ts"
 
@@ -24,6 +24,43 @@ function preloadedPost(capture: Capture): SubstackPost | undefined {
   const match = capture.html?.match(/window\._preloads\s*=\s*JSON\.parse\(\s*("(?:[^"\\]|\\[\s\S])*")\s*\)/)
   const payload = parseJson<string>(match?.[1])
   return typeof payload === "string" ? parseJson<{ post?: SubstackPost }>(payload)?.post : undefined
+}
+
+function postBody(html: string, body: Element | null | undefined, source: string): string {
+  if (!html.includes("image-gallery-embed")) return html
+  const parsed = parseHtml(html)
+  const galleries = parsed.querySelectorAll(".image-gallery-embed")
+  const rendered = body?.querySelectorAll('figure[data-component-name="ImageGallery"]')
+  galleries.forEach((embed, index) => {
+    const figure = rendered?.length === galleries.length ? rendered[index] : undefined
+    if (figure?.querySelector("img")) {
+      embed.replaceWith(figure.cloneNode(true))
+      return
+    }
+    const gallery = parseJson<{ gallery?: { images?: { src?: string }[]; caption?: string; alt?: string } }>(
+      embed.getAttribute("data-attrs") ?? undefined)?.gallery
+    if (!Array.isArray(gallery?.images)) return
+    const fallback = parsed.createElement("figure")
+    for (const image of gallery.images) {
+      const url = typeof image?.src === "string" && webUrl(image.src, source)
+      if (!url) continue
+      const img = parsed.createElement("img")
+      img.setAttribute("src", url.href)
+      img.setAttribute("alt", typeof gallery.alt === "string" ? gallery.alt : "")
+      fallback.append(img)
+    }
+    if (!fallback.childElementCount) return
+    if (typeof gallery.caption === "string" && gallery.caption.trim()) {
+      const caption = fallback.appendChild(parsed.createElement("figcaption"))
+      caption.textContent = gallery.caption
+    }
+    embed.replaceWith(fallback)
+  })
+  return parsed.body.innerHTML
+}
+
+function portraits(section: Element): string {
+  return Array.from(section.querySelectorAll("img"), img => (img.closest("picture") ?? img).outerHTML).join(" ")
 }
 
 export function isSubstack(capture: Capture, doc?: Document): boolean {
@@ -89,20 +126,39 @@ export async function extractSubstack(
   }
   const subtitle = rendered && doc?.querySelector(".post-title + .subtitle")?.textContent?.trim()
   const heading = subtitle && /[\p{L}\p{N}]/u.test(subtitle) ? `<p><em>${escapeHtml(subtitle)}</em></p>` : ""
-  const text = post?.body_html || body?.innerHTML || ""
-  const byline = body?.closest("article")?.querySelector(".post-header .byline-wrapper")
+  const text = post?.body_html ? postBody(post.body_html, body, source.href) : body?.innerHTML || ""
+  const article = body?.closest("article")
+  const outsideBody = (selector: string): Element | undefined => {
+    const element = article?.querySelector(selector)
+    if (element && (post?.body_html || !body?.contains(element))) return element
+  }
+  const byline = outsideBody(".post-header .byline-wrapper")
   let portraitCredit = ""
-  // The byline sits outside the post body. Carry over its portraits without
-  // copying engagement widgets or comment avatars from elsewhere on the page.
-  if (byline && (post?.body_html || !body?.contains(byline))) {
-    const portraits = Array.from(byline.querySelectorAll("img"), img => img.closest("picture") ?? img)
-    if (portraits.length) {
+  if (byline) {
+    const images = portraits(byline)
+    if (images) {
       const names = [...new Set(Array.from(byline.querySelectorAll("a[href]"), plainText).filter(Boolean))]
       const credit = [names.join(", "), plainText(byline.querySelector("time"))].filter(Boolean).join(" · ")
-      portraitCredit = `<p class="post-byline">${portraits.map(portrait => portrait.outerHTML).join(" ")} ${escapeHtml(credit)}</p>`
+      portraitCredit = `<p class="post-byline">${images} ${escapeHtml(credit)}</p>`
     }
   }
-  const html = (text && heading + portraitCredit + text) + commentsHtml(normalize(comments), "Substack Comments")
+  const player = outsideBody('[aria-label="Voiceover player"]')
+  const audio = player && outsideBody("audio[data-testid='audio-element']")
+  const voiceover = webUrl(audio?.getAttribute("src"), source.href)
+  const duration = plainText(player).match(/-\d+:\d{2}\b/)?.[0] || ""
+  const voiceoverLink = voiceover
+    ? `<p class="post-voiceover"><a href="${escapeHtml(voiceover.href)}">Article voiceover</a> ${duration}</p>` : ""
+
+  const subscribe = outsideBody(".post-end-cta")?.cloneNode(true) as Element | undefined
+  subscribe?.querySelectorAll("button, input, textarea").forEach(control => control.remove())
+  const engagement = outsideBody(".post-facepile-container")
+  const counts = Array.from(engagement?.querySelector(".post-facepile-counts")?.childNodes ?? [],
+    node => node.textContent?.trim())
+    .filter(Boolean).join(" ")
+  const reactions = engagement
+    ? `<div class="post-engagement">${portraits(engagement)}<p>${escapeHtml(counts)}</p></div>` : ""
+  const html = (text && heading + portraitCredit + voiceoverLink + text + (subscribe?.outerHTML ?? "") + reactions) +
+    commentsHtml(normalize(comments), "Substack Comments")
   return html ? {
     title, author: post?.publishedBylines?.[0]?.name || meta(doc, "author") || "Substack",
     tocTitle: comments.length ? "Article" : title, discussionLayout: "nested", html,
