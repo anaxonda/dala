@@ -17,14 +17,12 @@ export function printCss(size: PdfPageSize = "letter"): string {
 
 function bookPrintCss(size: PdfPageSize, title: string): string {
   const paper = pageStyles[size] ?? pageStyles.letter
-  // CSS string escapes prevent an EPUB title from closing the style element.
-  const header = Array.from(title.replace(/\s+/g, " ").trim() || "Dala").slice(0, size === "ereader" ? 38 : 76)
-    .join("").replace(/["\\<>\x00-\x1f\x7f]/g, char => "\\" + char.charCodeAt(0).toString(16) + " ")
-  const furniture = `font: ${size === "ereader" ? "7pt" : "9pt"} Georgia, serif; color: #444;`
+  const header = runningHeader(size, title)
+  const marginFont = `font: ${size === "ereader" ? "7pt" : "9pt"} Georgia, serif; color: #444;`
   return `
     @page { size:${paper.size}; margin:${paper.margin};
-      @top-center { content: "${header}"; ${furniture} }
-      @bottom-center { content: counter(page); ${furniture} }
+      @top-center { content: "${header}"; ${marginFont} }
+      @bottom-center { content: counter(page) " / " counter(pages); ${marginFont} }
     }
     body { margin: 0; font: ${size === "ereader" ? "10pt/1.32" : "11pt/1.5"} Georgia, serif; color: #111; }
     h1,h2,h3,h4,h5,h6 { break-after: avoid; break-inside: avoid; overflow-wrap: anywhere; }
@@ -35,7 +33,9 @@ function bookPrintCss(size: PdfPageSize, title: string): string {
     figure { margin: 1em 0; break-inside: avoid; }
     blockquote { margin-inline: 1em; }
     table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
-    section.print-chapter + section.print-chapter { break-before: page; }
+    section.print-chapter { break-before: page; }
+    .print-contents ol { padding-inline-start: 1.5em; }
+    .print-contents li { margin-block: .45em; break-inside: avoid; }
     .hn-comments ol { list-style: none; padding-left: 1em; }
     .hn-comments > ol { padding-left: 0; }
     .hn-comments li { margin-block: .75em; }
@@ -45,6 +45,19 @@ function bookPrintCss(size: PdfPageSize, title: string): string {
     .dala-translation-pair td { width: 50%; vertical-align: top; }
     .dala-translation { font-style: italic; }
   `
+}
+
+function runningHeader(size: PdfPageSize, title: string, chapter?: string): string {
+  const limit = size === "ereader" ? 38 : 76
+  const shorten = (text: string, width: number) => {
+    const chars = Array.from(text)
+    return chars.length > width ? chars.slice(0, width - 1).join("").trimEnd() + "…" : text
+  }
+  const header = chapter && chapter !== title
+    ? shorten(title, limit / 2 - 2) + " · " + shorten(chapter, limit / 2 - 1)
+    : shorten(title, limit)
+  // Escape CSS strings as well as the raw HTML style-element end tag.
+  return header.replace(/["\\<>\x00-\x1f\x7f]/g, char => "\\" + char.charCodeAt(0).toString(16) + " ")
 }
 
 /** Build a print document from a book produced by makeBook. */
@@ -65,7 +78,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   if (!paths.length) throw new Error("This book has no printable chapters.")
   const sections = new Map(paths.map((path, index) => [path, `chapter-${index + 1}`]))
   const doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html")
-  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent || "Dala"
+  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent?.replace(/\s+/g, " ").trim() || "Dala"
   const csp = doc.createElement("meta")
   csp.setAttribute("http-equiv", "Content-Security-Policy")
   // Firefox resolves 'self' against about:srcdoc in the frame’s own policy.
@@ -77,11 +90,18 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     link.setAttribute("rel", "stylesheet")
     link.setAttribute("href", stylesheetUrl)
     doc.head.append(link)
-  } else {
-    const style = doc.createElement("style")
-    style.textContent = bookPrintCss(size, title)
-    doc.head.append(style)
   }
+  const contents = doc.createElement("nav")
+  contents.className = "print-contents"
+  contents.setAttribute("aria-label", "Contents")
+  const heading = doc.createElement("h1")
+  heading.textContent = title
+  const label = doc.createElement("h2")
+  label.textContent = "Contents"
+  const entries = doc.createElement("ol")
+  contents.append(heading, label, entries)
+  doc.body.append(contents)
+  const chapterRules: string[] = []
   const imageCache = new Map<string, string>()
   for (const [path, id] of sections) {
     const text = await zip.file(path)?.async("string")
@@ -93,6 +113,21 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
       FORBID_ATTR: ["style", "srcset", "autofocus", "ping"],
     })
     if (!fragment) throw new Error("Could not prepare a chapter for printing.")
+    const chapterTitle = fragment.querySelector("h1,h2,h3")?.textContent?.replace(/\s+/g, " ").trim()
+      || `Chapter ${entries.children.length + 1}`
+    const entry = doc.createElement("li")
+    const anchor = doc.createElement("a")
+    anchor.setAttribute("href", "#" + id)
+    anchor.textContent = chapterTitle
+    entry.append(anchor)
+    entries.append(entry)
+    if (!stylesheetUrl) {
+      const page = "dala-" + id
+      chapterRules.push(`
+        section.print-chapter#${id} { page: ${page}; }
+        @page ${page} { @top-center { content: "${runningHeader(size, title, chapterTitle)}"; } }
+      `)
+    }
     for (const element of fragment.querySelectorAll("[id]")) element.id = `${id}-${element.id}`
     for (const link of fragment.querySelectorAll("a[href]")) {
       const href = link.getAttribute("href")!
@@ -127,6 +162,11 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     section.append(fragment)
     doc.body.append(section)
   }
+  if (!stylesheetUrl) {
+    const style = doc.createElement("style")
+    style.textContent = bookPrintCss(size, title) + chapterRules.join("")
+    doc.head.append(style)
+  }
   const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
   return `<!doctype html><html><head><meta charset="utf-8">${doc.head.innerHTML}<title>${escapeHtml(title)}</title></head>${body}</html>`
 }
@@ -152,15 +192,26 @@ export async function printBook(bytes: ArrayBuffer, size?: PdfPageSize): Promise
   })
   frame.srcdoc = source
   document.body.append(frame)
+  let restoreTitle = () => {}
   try {
     await loaded
     const view = frame.contentWindow
     if (!view?.document.querySelector(".print-chapter")) throw new Error("Could not open the print view.")
     if (!("CSSMarginRule" in view)) await paginatePrintView(view)
-    view.addEventListener("afterprint", () => frame.remove(), { once: true })
+    const originalTitle = document.title
+    const printTitle = view.document.title
+    document.title = printTitle
+    restoreTitle = () => {
+      if (document.title === printTitle) document.title = originalTitle
+    }
+    view.addEventListener("afterprint", () => {
+      restoreTitle()
+      frame.remove()
+    }, { once: true })
     view.focus()
     view.print()
   } catch (error) {
+    restoreTitle()
     frame.remove()
     throw error
   }

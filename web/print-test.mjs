@@ -11,6 +11,7 @@ import { chromium, firefox } from "playwright"
 const useFirefox = process.argv.includes("firefox")
 const local = await mkdtemp(join(tmpdir(), "dala-print-"))
 const title = "Readings & Notes"
+const chapterTitles = ["Chapter One", "Chapter Two"]
 const zip = new JSZip()
 zip.file("book.opf", `<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Readings &amp; Notes</dc:title></metadata>
   <manifest><item id="one" href="one.xhtml"/><item id="two" href="two.xhtml"/></manifest>
@@ -71,40 +72,69 @@ try {
         text: page.querySelector(".pagedjs_page_content").textContent,
       }
     })
+    const toc = Array.from(doc?.querySelectorAll(".print-contents a") ?? [], link => ({
+      text: link.textContent,
+      target: doc.getElementById(link.hash.slice(1))?.querySelector("h1")?.textContent,
+      page: doc.getElementById(link.hash.slice(1))?.closest(".pagedjs_page")?.dataset.pageNumber,
+    }))
+    const titleDuring = document.title
+    const frameTitle = doc?.title
+    const pageCount = doc?.querySelector(".pagedjs_pages")?.style.getPropertyValue("--pagedjs-page-count")
     frame?.contentWindow.dispatchEvent(new Event("afterprint"))
     return { called: printCalls.length, frameRemoved: !frame?.isConnected, pages,
-      html: useFirefox ? "" : await renderPrintHtml(book, "ereader") }
+      titleAfter: document.title, titleDuring, frameTitle, pageCount, toc,
+      html: useFirefox ? [] : await Promise.all(["letter", "a4", "ereader"].map(size => renderPrintHtml(book, size))) }
   }, { bytes, useFirefox })
   assert.equal(print.called, 1)
   assert.ok(print.frameRemoved)
+  assert.equal(print.titleDuring, title)
+  assert.equal(print.frameTitle, title)
+  assert.equal(print.titleAfter, "Print testing")
+  assert.deepEqual(print.toc.map(({text, target}) => [text, target]), chapterTitles.map(text => [text, text]))
   if (useFirefox) {
     assert.equal(requests, 1)
     assert.ok(print.pages.length >= 4)
     for (const [index, page] of print.pages.entries()) {
-      assert.equal(page.header, `"${title}"`)
-      assert.match(page.page, /^counter\(page\)$/)
+      const chapter = index === 0 ? "" : index === print.pages.length - 1 ? chapterTitles[1] : chapterTitles[0]
+      assert.equal(page.header, `"${chapter ? title + " · " + chapter : title}"`)
+      assert.equal(page.page, 'counter(page) " / " counter(pages)')
       assert.equal(page.number, index + 1)
       assert.ok(page.text.trim())
     }
+    assert.deepEqual(print.toc.map(entry => Number(entry.page)), [2, print.pages.length])
+    assert.equal(Number(print.pageCount), print.pages.length)
+    assert.match(print.pages[0].text, /Contents/)
+    assert.match(print.pages[1].text, /^Chapter One/)
     assert.match(print.pages.at(-1).text, /^Chapter Two/)
     assert.equal(Array.from(print.pages.map(page => page.text).join("").matchAll(/Passage /g)).length, 58)
   } else {
     assert.equal(requests, 0)
     assert.equal(print.pages.length, 0)
     // Render the generated native document as the top-level print target.
-    const pdf = join(local, "book.pdf")
-    await tab.setContent(print.html)
-    await tab.pdf({ path: pdf, preferCSSPageSize: true })
-    const info = execFileSync("pdfinfo", [pdf], { encoding: "utf8" })
-    assert.match(info, /Page size:\s+255\.[0-9]+ x 340\.[0-9]+ pts/)
-    const pages = execFileSync("pdftotext", [pdf, "-"], { encoding: "utf8" }).trimEnd().split("\f").map(page => page.trim())
-    assert.ok(pages.length >= 4)
-    for (const [index, page] of pages.entries()) {
-      assert.ok(page.startsWith(title + "\n"), page)
-      assert.ok(page.endsWith("\n" + (index + 1)), page)
+    for (const [index, dimensions] of [[612, 792], [595, 842], [255, 340]].entries()) {
+      const pdf = join(local, `book-${index}.pdf`)
+      await tab.setContent(print.html[index])
+      await tab.pdf({ path: pdf, preferCSSPageSize: true })
+      const info = execFileSync("pdfinfo", [pdf], { encoding: "utf8" })
+      assert.match(info, /Title:\s+Readings & Notes/)
+      const [, width, height] = info.match(/Page size:\s+([\d.]+) x ([\d.]+) pts/)
+      assert.ok(Math.abs(Number(width) - dimensions[0]) < 1.5, info)
+      assert.ok(Math.abs(Number(height) - dimensions[1]) < 1.5, info)
+      const pages = execFileSync("pdftotext", [pdf, "-"], { encoding: "utf8" }).trimEnd().split("\f").map(page => page.trim())
+      assert.ok(pages.length >= 4)
+      for (const [index, page] of pages.entries()) {
+        const chapter = index === 0 ? "" : index === pages.length - 1 ? chapterTitles[1] : chapterTitles[0]
+        assert.ok(page.startsWith((chapter ? title + " · " + chapter : title) + "\n"), page)
+        assert.match(page, new RegExp(`\\n${index + 1}\\s*/\\s*${pages.length}$`))
+      }
+      assert.match(pages[0], /\nContents\n/)
+      assert.match(pages[1], /\nChapter One\n/)
+      assert.match(pages.at(-1), /\nChapter Two\n/)
+      assert.equal(Array.from(pages.join("").matchAll(/Passage /g)).length, 58)
+      const destinations = execFileSync("pdfinfo", ["-dests", pdf], { encoding: "utf8" })
+      assert.match(destinations, /\b2\s+\[.*\]\s+"chapter-1"/)
+      assert.match(destinations, new RegExp(`\\b${pages.length}\\s+\\[.*\\]\\s+"chapter-2"`))
     }
-    assert.match(pages.at(-1), /\nChapter Two\n/)
-    assert.equal(Array.from(pages.join("").matchAll(/Passage /g)).length, 58)
   }
   console.log(useFirefox ? "Firefox paginated print frame" : "Chromium native PDF")
 } finally {
