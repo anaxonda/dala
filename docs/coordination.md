@@ -1,6 +1,21 @@
-## 2026-12-21 UTC · PDF input and print verification
+## 2026-12-21 UTC · PDF input and printing
 
-The existing public Worker now accepts size-limited PDF documents at `7c36594`. No new resources. The live missing-session and invalid-proof guards returned 401 and 403. Positive PDF transport was exercised locally. [PDF comparison](parity-pdf.md) · [Print checks](pdf-output.md) · [Viewer restrictions](pdf-viewers.md). Five finished pairs are under `parity-out/pdf-input/`. The first trial exposed invalid XML from mathematical glyphs and split footnote numbers in the audit. Rerunning with both corrections before the final pin. Merge remains on hold.
+[Pages deployment](https://github.com/anaxonda/dala/actions/runs/50740708206) and both owner builds in `web/build/extension-{chromium,firefox}` use `39ddab57778a41ead7f3fa73549a1698a16ac6b1`. All six files match Pages byte for byte. Both .mjs responses have JavaScript MIME types. Pin the two PDF modules and license next to dala.js for `await dala.fromPdf(bytes, {url, name, signal, onProgress})`. Pass the returned capture to makeEpub. [API and CSP](bundle-api.md#pdf-input) · [Viewer limits](pdf-viewers.md) · [Print checks](pdf-output.md).
+
+| Live file | SHA-256 |
+| --- | --- |
+| bookmarklet-test.html | `6dff64717ebac0012e1ca50d928c4590fd027d415ce021fdcb914d7dac9b16f0` |
+| capture.js | `9987aecd035498d97ae8617209b5feab543487b678a97f9d3b1720d8af887846` |
+| dala.js | `da43586789aaafb8960b12e437feb7ca32f872d231002e004accfb80cbf093c9` |
+| pdf.min.mjs | `3a88402882cfa3e7e72c2c9b5149f52f0f88baf1c5b62aa11a41abdbc2072440` |
+| pdf.worker.min.mjs | `1e64c8240e54735ec5913b37acd5134747799cb8c6bb3777c70adbc01232d2aa` |
+| pdfjs-LICENSE.txt | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
+
+The published site loaded the same-origin worker and downloaded an EPUB from a local PDF in headless Chromium. The unpacked extension also produced a readable EPUB from a PDF hand-off. Type checking, the engine suite, PDF tests and bundle regressions passed. Print output was checked in Chromium and system Firefox. Headless system Firefox imported the 43-page NASA audit with the local worker and produced a three-chapter EPUB (43,079 bytes). Firefox extension hand-off for PDFs was not tested. A protected native viewer can require pasting the address or opening the saved file.
+
+[Five finished pairs](parity-pdf.md) under `parity-out/pdf-input/` produced 98.9% median word retention. Two graded same and three worse. The audit now has all 36 notes with return links. No internal chapter targets were missing. The recheck kept LIGO affiliations and citations in place. Merge remains on hold.
+
+The existing Worker at `7c36594` accepts size-limited PDFs. No new resources. The live invalid-session and invalid-proof guards returned 401 and 403. Local tests cover PDF transport. The live positive Turnstile path remains unverified.
 
 ## 2026-12-21 UTC · Browser-only features and extension fallback
 

@@ -4,6 +4,10 @@
 
 [Open the finished EPUBs and chapter diffs locally](../parity-out/paired/index.html) · [Trace all 23 original picture misses](bookmarklet-feasibility.md) · [Original 33 groups](parity-files.md) · [Popup checklist](parity-features.md) · [Shell API](bundle-api.md)
 
+## PDF input and printing
+
+[Five finished PDF comparisons](parity-pdf.md) cover 65 source pages. Both engines made five EPUBs. The text-only comparison excludes illustrations. Layout, notes and equation fidelity still need review. [PDF printing](pdf-output.md) includes clickable contents, chapter breaks, running headers and page totals. Native PDF outline bookmarks remain server-only.
+
 ## Smithsonian and three regression checks · 21 December 2026 UTC
 
 | Path | Books | Same / better / worse | Median words on paired books | Words across all references | Pictures across all references |
