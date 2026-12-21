@@ -4,6 +4,7 @@ export interface Capture {
   comments?: number
   url: string
   finalUrl?: string
+  relaySource?: "live" | `wayback;${string}`
   html?: string
   missing?: number // unavailable images at capture or last conversion
   responses?: Record<string, string>

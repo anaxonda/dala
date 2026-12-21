@@ -130,7 +130,7 @@ function verify(sitekey: string, signal: AbortSignal): Promise<string> {
   })
 }
 
-function eligible(url: URL) {
+export function relayEligible(url: URL) {
   const host = url.hostname.toLowerCase().replace(/\.$/, "")
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port ||
       !host.includes(".") || /^[\d.]+$/.test(host) ||
@@ -141,7 +141,7 @@ function eligible(url: URL) {
     /token|key|signature|credential|secret|password|session|auth|^sig$|^code$/i.test(key))
 }
 
-async function blocked(response: Response) {
+export async function blockedResponse(response: Response) {
   if ([403, 429, 503].includes(response.status)) return true
   if (!response.ok || !/^(?:text\/html|application\/xhtml\+xml)\b/i.test(response.headers.get("content-type") ?? "")) return false
   // Read only the head of the document to identify common browser check pages.
@@ -165,7 +165,7 @@ const timeout = (signal?: AbortSignal | null) => signal
   ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000)
 
 /** Create a fetcher for anonymous public pages and media in a browser window. */
-export function relay({url, turnstileSiteKey, onSource, onError}: RelayOptions) {
+export function relayConnection({url, turnstileSiteKey, onSource, onError}: RelayOptions) {
   const endpoint = new URL(url)
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
     throw new TypeError("The public relay requires an HTTPS endpoint.")
@@ -197,22 +197,8 @@ export function relay({url, turnstileSiteKey, onSource, onError}: RelayOptions) 
     return pending.promise
   }
 
-  const fetcher = async (address: string, init: RequestInit = {}): Promise<Response> => {
-    const target = new URL(address)
-    const signal = init.signal ?? new AbortController().signal
-    signal.throwIfAborted()
-    const canRelay = eligible(target) && target.origin !== endpoint.origin &&
-      (!init.method || init.method.toUpperCase() === "GET") && !init.body &&
-      init.credentials !== "include" && ![...new Headers(init.headers).keys()].length &&
-      typeof globalThis.document !== "undefined" && !/^(?:moz|chrome)-extension:$/.test(location.protocol)
-    let direct: Response | undefined
-    try {
-      direct = await fetch(target, {...init, signal: timeout(signal), credentials: "omit", referrerPolicy: "no-referrer"})
-      if (!canRelay || !await blocked(direct)) return direct
-    } catch (error) {
-      if (!canRelay) throw error
-    }
-    void direct?.body?.cancel().catch(() => {})
+  const fetchPublic = async (target: URL, signal: AbortSignal): Promise<Response> => {
+    if (!relayEligible(target) || target.origin === endpoint.origin) throw new RelayError("unavailable")
     signal.throwIfAborted()
     if (stopByJob.has(signal)) throw stopByJob.get(signal)
     target.hash = ""
@@ -239,7 +225,7 @@ export function relay({url, turnstileSiteKey, onSource, onError}: RelayOptions) 
         let finalUrl = target.href
         if (reported) {
           const final = new URL(reported)
-          if (eligible(final)) finalUrl = final.href
+          if (relayEligible(final)) finalUrl = final.href
         }
         Object.defineProperties(response, {
           url: {value: finalUrl},
@@ -260,6 +246,30 @@ export function relay({url, turnstileSiteKey, onSource, onError}: RelayOptions) 
     }
     throw new RelayError("session")
   }
+  const fetcher = async (address: string, init: RequestInit = {}): Promise<Response> => {
+    const target = new URL(address)
+    const signal = init.signal ?? new AbortController().signal
+    signal.throwIfAborted()
+    const canRelay = relayEligible(target) && target.origin !== endpoint.origin &&
+      (!init.method || init.method.toUpperCase() === "GET") && !init.body &&
+      init.credentials !== "include" && ![...new Headers(init.headers).keys()].length &&
+      typeof globalThis.document !== "undefined" && !/^(?:moz|chrome)-extension:$/.test(location.protocol)
+    let direct: Response | undefined
+    try {
+      direct = await fetch(target, {...init, signal: timeout(signal), credentials: "omit", referrerPolicy: "no-referrer"})
+      if (!canRelay || !await blockedResponse(direct)) return direct
+    } catch (error) {
+      if (!canRelay) throw error
+    }
+    void direct?.body?.cancel().catch(() => {})
+    signal.throwIfAborted()
+    return fetchPublic(target, signal)
+  }
+  return {fetcher, fetchPublic}
+}
+
+export function relay(options: RelayOptions) {
+  const {fetcher} = relayConnection(options)
   interactiveFetchers.add(fetcher)
   return fetcher
 }
