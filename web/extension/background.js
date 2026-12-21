@@ -7,8 +7,19 @@ import {extensionOptions} from '../extension-options.ts';
     const expiryMs = 10 * 60 * 1000;
     const maxHtmlLength = 1_500_000;
 
+    // Verification can add then remove a temporary query parameter between
+    // the toolbar click and tabs.query. Keep every ordinary query and fragment.
+    function articleUrl(url) {
+        if (!url?.includes("__cf_chl_")) return url;
+        const parsed = new URL(url);
+        for (const name of [...parsed.searchParams.keys()]) {
+            if (name.startsWith("__cf_chl_")) parsed.searchParams.delete(name);
+        }
+        return parsed.href;
+    }
+
     function localCapture(url, html) {
-        return {url, via: "extension", ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
+        return {url: articleUrl(url), via: "extension", ...(typeof html === "string" && html.length <= maxHtmlLength && {html})};
     }
 
     function isPage(url) {
@@ -45,17 +56,17 @@ import {extensionOptions} from '../extension-options.ts';
                 if (waiting) page.recovered = true;
                 return page;
             }
-            if (!waiting && !page) return {url: tab.url, via: "extension"};
+            if (!waiting && !page) return {url: articleUrl(tab.url), via: "extension"};
             waiting = true;
             await new Promise(resolve => setTimeout(resolve, 500));
         } while (Date.now() < deadline);
-        return {url: tab.url, via: "extension", verification: true};
+        return {url: articleUrl(tab.url), via: "extension", verification: true};
     }
 
     async function readTab(tab, waiting) {
         try {
             const captured = await browser.tabs.sendMessage(tab.id, {action: "dala-capture", waiting});
-            if (captured?.url === tab.url) {
+            if (articleUrl(captured?.url) === articleUrl(tab.url)) {
                 return captured.verification ? {verification: true} : localCapture(tab.url, captured.html);
             }
             if (waiting) return null;
@@ -72,7 +83,7 @@ import {extensionOptions} from '../extension-options.ts';
                     target: {tabId: tab.id},
                     func: () => [location.href, document.documentElement.outerHTML]
                 });
-                if (result?.result[0] === tab.url) return localCapture(tab.url, result.result[1]);
+                if (articleUrl(result?.result[0]) === articleUrl(tab.url)) return localCapture(tab.url, result.result[1]);
             } else {
                 const [pending] = await browser.tabs.executeScript(tab.id, {
                     code: `(${verificationPending.toString()})(${waiting})`
@@ -81,7 +92,7 @@ import {extensionOptions} from '../extension-options.ts';
                 const [[url, html]] = await browser.tabs.executeScript(tab.id, {
                     code: "[location.href, document.documentElement.outerHTML]"
                 });
-                if (url === tab.url) return localCapture(url, html);
+                if (articleUrl(url) === articleUrl(tab.url)) return localCapture(url, html);
             }
         } catch {
             // The extension may have no script access on a restricted page.
@@ -123,7 +134,8 @@ import {extensionOptions} from '../extension-options.ts';
         for (const source of sources) {
             const url = typeof source === "string" ? source : source.url;
             if (!isPage(url)) continue;
-            const tab = tabs.find(item => item.url === url);
+            const tab = tabs.find(item => item.url === url)
+                ?? tabs.find(item => articleUrl(item.url) === articleUrl(url));
             const page = captured?.url === url ? localCapture(url, captured.html) : await captureTab(tab);
             // Discard an automatically filled check-page title, never a custom one.
             if (page?.recovered && !bundle && title === tab.title) title = "";
@@ -133,7 +145,7 @@ import {extensionOptions} from '../extension-options.ts';
                 remainingHtml -= page.html.length;
                 captures.push(page);
             } else {
-                captures.push({url, via: "extension"});
+                captures.push({url: articleUrl(url), via: "extension"});
             }
         }
         if (!captures.length) throw new Error("Choose an HTTP or HTTPS page.");

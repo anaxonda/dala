@@ -278,7 +278,13 @@ def chromium_test(url, scratch):
             popup = open_popup()
             article.set_content("<title>Just a moment...</title><main>Verifying you are human</main>")
             popup.locator("#single-title").fill("Just a moment...")
-            article.evaluate("() => { setTimeout(() => location.reload(), 4500) }")
+            article.evaluate("""() => {
+                history.replaceState(null, '', '?__cf_chl_test=temporary')
+                setTimeout(() => {
+                    history.replaceState(null, '', location.pathname)
+                    location.reload()
+                }, 4500)
+            }""")
             with context.expect_page(timeout=35000) as converted:
                 popup.locator("#btn-download-single").click()
             with converted.value.expect_download() as download:
