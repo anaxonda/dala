@@ -8,6 +8,7 @@
     "dompurify": "^3.5.2",
     "jszip": "^3.10.2",
     "linkedom": "^0.18.12",
+    "pagedjs": "0.4.3",
     "parse5": "^7.3.0"
   },
   "scripts": {

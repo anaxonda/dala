@@ -12,12 +12,24 @@ const pageStyles: Record<PdfPageSize, { size: string; margin: string; imageHeigh
 }
 
 export function printCss(size: PdfPageSize = "letter"): string {
+  return bookPrintCss(size, "Dala")
+}
+
+function bookPrintCss(size: PdfPageSize, title: string): string {
   const paper = pageStyles[size] ?? pageStyles.letter
+  // CSS string escapes prevent an EPUB title from closing the style element.
+  const header = Array.from(title.replace(/\s+/g, " ").trim() || "Dala").slice(0, size === "ereader" ? 38 : 76)
+    .join("").replace(/["\\<>\x00-\x1f\x7f]/g, char => "\\" + char.charCodeAt(0).toString(16) + " ")
+  const furniture = `font: ${size === "ereader" ? "7pt" : "9pt"} Georgia, serif; color: #444;`
   return `
-    @page { size:${paper.size}; margin:${paper.margin}; }
-    body { font: ${size === "ereader" ? "10pt/1.32" : "11pt/1.5"} Georgia, serif; color: #111; }
-    h1,h2,h3 { break-after: avoid; overflow-wrap: anywhere; }
-    a,img,pre { overflow-wrap: anywhere; }
+    @page { size:${paper.size}; margin:${paper.margin};
+      @top-center { content: "${header}"; ${furniture} }
+      @bottom-center { content: counter(page); ${furniture} }
+    }
+    body { margin: 0; font: ${size === "ereader" ? "10pt/1.32" : "11pt/1.5"} Georgia, serif; color: #111; }
+    h1,h2,h3,h4,h5,h6 { break-after: avoid; break-inside: avoid; overflow-wrap: anywhere; }
+    p, li, blockquote, pre { orphans: 2; widows: 2; overflow-wrap: anywhere; }
+    a { overflow-wrap: anywhere; }
     pre { white-space: pre-wrap; }
     img { max-width: 100%; max-height: ${paper.imageHeight}; width: auto; height: auto; }
     figure { margin: 1em 0; break-inside: avoid; }
@@ -67,7 +79,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     doc.head.append(link)
   } else {
     const style = doc.createElement("style")
-    style.textContent = printCss(size)
+    style.textContent = bookPrintCss(size, title)
     doc.head.append(style)
   }
   const imageCache = new Map<string, string>()
@@ -144,11 +156,34 @@ export async function printBook(bytes: ArrayBuffer, size?: PdfPageSize): Promise
     await loaded
     const view = frame.contentWindow
     if (!view?.document.querySelector(".print-chapter")) throw new Error("Could not open the print view.")
+    if (!("CSSMarginRule" in view)) await paginatePrintView(view)
     view.addEventListener("afterprint", () => frame.remove(), { once: true })
     view.focus()
     view.print()
   } catch (error) {
     frame.remove()
     throw error
+  }
+}
+
+async function paginatePrintView(view: Window): Promise<void> {
+  const { document } = view
+  const style = document.querySelector("style")
+  if (!style?.textContent) return
+  const content = document.createDocumentFragment()
+  while (document.body.firstChild) content.append(document.body.firstChild)
+  style.remove()
+  try {
+    const url = new URL("./print-pagination.js", location.href).href
+    const { createPreviewer } = await import(url)
+    // A synthetic stylesheet URL identifies the inline CSS to Paged.js.
+    // No request to this URL is needed.
+    await createPreviewer(view).preview(content, [{ [url]: style.textContent }], document.body)
+    if (!document.querySelector(".pagedjs_page .print-chapter")) throw new Error("No print pages were generated.")
+  } catch {
+    // Retain the browser's own chapter pagination if the polyfill fails.
+    for (const generated of document.querySelectorAll("style")) generated.remove()
+    document.head.append(style)
+    document.body.replaceChildren(content)
   }
 }
