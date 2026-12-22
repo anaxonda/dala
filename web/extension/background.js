@@ -167,7 +167,7 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
             }
         }
         try {
-            if (__TOOLS__ && mode !== "download") await openTools(key);
+            if (typeof __TOOLS__ !== "undefined" && __TOOLS__ && mode !== "download") await openTools(key);
             else await browser.tabs.create({url: url.href});
         } catch (error) {
             if (key) await browser.storage.local.remove(key);
