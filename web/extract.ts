@@ -135,6 +135,7 @@ async function extractSource(
   if (article?.html) return { ...article, url: capture.url, language, ...publication, html: sanitizeArticle(article.html, source.href) }
   if (forum) throw new Error(`No forum posts found on the selected pages for ${source.href}`)
   if (document) {
+    removeSkipLinks(document)
     article = extractGeneric(document, source.href)
     // Aeon supplies a separate cover rendition of the captioned lead.
     if (hostMatches(source.hostname,"aeon.co")) {
@@ -151,6 +152,22 @@ async function extractSource(
     }
   }
   return { title: source.href, url: capture.url, html: "" }
+}
+
+/** "Skip past newsletter promotion" and the "after newsletter promotion" it leads to are for screen readers, not the text. */
+export function removeSkipLinks(document: Document): void {
+  for (const link of document.querySelectorAll('a[href^="#"]')) {
+    if (!/^skip (?:past|over|to)\b.{0,60}$/i.test(link.textContent?.trim() ?? "")) continue
+    let id = link.getAttribute("href")!.slice(1)
+    try { id = decodeURIComponent(id) } catch { /* as written */ }
+    const target = id ? document.getElementById(id) : null
+    const ends = target && !target.querySelector("img") && /^after .{0,60}$/i.test(target.textContent?.trim() ?? "")
+    // both ends inside one figure: the figure is the promotion itself (its form, its rules)
+    const frame = link.closest("figure")
+    if (ends && frame?.contains(target) && !frame.querySelector("figcaption")) frame.remove()
+    else if (ends) target.remove()
+    link.remove()
+  }
 }
 
 function sourceLanguage(document: Document | undefined): string | undefined {

@@ -77,6 +77,34 @@ test("prints an EPUB from elsewhere: package file in a folder, relative paths, S
   assert.equal(doc.querySelector("#chapter-3 a")?.getAttribute("href"), "#chapter-4-q")
 })
 
+test("one article prints without a contents page or running title; tall pictures may use the page", async () => {
+  const jpeg = (width: number, height: number) => {
+    const bytes = new Uint8Array(24)
+    bytes.set([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3])
+    return `data:image/jpeg;base64,${btoa(String.fromCharCode(...bytes))}`
+  }
+  const page = { url, images: { "https://example.org/wide.jpg": jpeg(1000, 800), "https://example.org/tall.jpg": jpeg(600, 1200) } }
+  const article = { url, title: "Survey", author: "A. Writer", html: '<p>Words</p><figure><img src="https://example.org/wide.jpg"><figcaption>Station</figcaption></figure><figure><img src="https://example.org/tall.jpg"></figure>' }
+  const { bytes } = await makeBook("Survey", [{ article, page }], undefined, undefined, { imagePreset: "original" } as never)
+  const text = await renderPrintHtml(bytes, "letter")
+  const doc = parse(text)
+  assert.equal(doc.querySelector(".print-contents"), null)
+  assert.equal(doc.querySelectorAll("h1").length, 1)
+  assert.doesNotMatch(text, /@top-center/)
+  assert.deepEqual(Array.from(doc.querySelectorAll("img"), image => image.classList.contains("print-tall")), [false, true])
+  assert.ok(!Array.from(doc.querySelectorAll("a"), link => link.textContent).includes("Source"), "the source is named once, at the top")
+  assert.match(doc.querySelector(".post-meta")?.textContent ?? "", /Source:/)
+})
+
+test("links for screen readers past a promotion aren't part of the article", async () => {
+  const words = "The survey found more snow than expected on every slope that the team measured this winter. ".repeat(6)
+  const article = await extract({ url, html: `<title>Survey</title><article><h1>Survey</h1><p>${words}</p><figure><a href="#skip-1">skip past newsletter promotion</a><div><hr><p>Sign up to our weekly letter</p></div><p id="skip-1">after newsletter promotion</p></figure><p>${words}</p><p><a href="#n1">Skip Jones</a> agreed.</p><p id="n1">After the storm the slopes were closed.</p></article>` })
+  assert.doesNotMatch(article.html, /newsletter|weekly letter/)
+  assert.doesNotMatch(article.html, /<hr|<figure/)
+  assert.match(article.html, /Skip Jones/)
+  assert.match(article.html, /After the storm/)
+})
+
 test("the PDF's contents page is the book's own: nav page or NCX, chapters inside one file, parts nested", async () => {
   const xhtml = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title/></head><body>${body}</body></html>`
   const nav = xhtml(`<nav epub:type="landmarks"><ol><li><a href="t/a.xhtml">Start</a></li></ol></nav><nav epub:type="toc"><ol><li><a href="t/a.xhtml">Part One</a>

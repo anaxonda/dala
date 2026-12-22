@@ -21,6 +21,9 @@ const paragraphs = Array.from({ length: 58 }, (_, index) =>
 zip.file("one.xhtml", `<html><body><h1>Chapter One</h1>${paragraphs}</body></html>`)
 zip.file("two.xhtml", `<html><body><h1>Chapter Two</h1><p>Another shore.</p></body></html>`)
 const bytes = Array.from(await zip.generateAsync({ type: "uint8array" }))
+zip.file("book.opf", '<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Only one</dc:title></metadata><manifest><item id="one" href="only.xhtml"/></manifest><spine><itemref idref="one"/></spine></package>')
+zip.file("only.xhtml", "<html><body><h1>Only one</h1><p>A shore.</p></body></html>")
+const singleBytes = Array.from(await zip.generateAsync({ type: "uint8array" }))
 const module = (await build({
   stdin: { contents: 'export { printBook, renderPrintHtml } from "./output.ts"', resolveDir: new URL(".", import.meta.url).pathname, loader: "ts" },
   bundle: true, format: "esm", write: false,
@@ -64,7 +67,7 @@ try {
     const doc = frame?.contentDocument
     const pages = Array.from(doc?.querySelectorAll(".pagedjs_page") ?? [], page => {
       const top = page.querySelector(".pagedjs_margin-top-center .pagedjs_margin-content")
-      const bottom = page.querySelector(".pagedjs_margin-bottom-center .pagedjs_margin-content")
+      const bottom = page.querySelector(".pagedjs_margin-bottom-right .pagedjs_margin-content")
       return {
         header: frame.contentWindow.getComputedStyle(top, "::after").content,
         page: frame.contentWindow.getComputedStyle(bottom, "::after").content,
@@ -91,6 +94,26 @@ try {
   assert.equal(print.frameTitle, title)
   assert.equal(print.titleAfter, "Print testing")
   assert.deepEqual(print.toc.map(({text, target}) => [text, target]), chapterTitles.map(text => [text, text]))
+  // one article: its title starts the first page, with no contents page and no blank one
+  const single = await tab.evaluate(async ({ bytes }) => {
+    const { printBook } = await import("/output.js")
+    let frame
+    const create = document.createElement
+    document.createElement = tag => {
+      const element = create(tag)
+      if (tag === "iframe") element.addEventListener("load", () => { element.contentWindow.print = () => { frame = element } })
+      return element
+    }
+    await printBook(new Uint8Array(bytes).buffer, "letter")
+    const doc = frame.contentDocument
+    const pages = Array.from(doc.querySelectorAll(".pagedjs_page_content"), page => page.textContent.trim())
+    return { pages, text: doc.body.textContent.trim(), contents: Boolean(doc.querySelector(".print-contents")) }
+  }, { bytes: singleBytes })
+  assert.equal(single.contents, false)
+  if (useFirefox) {
+    assert.equal(single.pages.length, 1)
+    assert.match(single.pages[0], /^Only one/)
+  } else assert.match(single.text, /^Only one/)
   if (useFirefox) {
     assert.equal(requests, 1)
     assert.ok(print.pages.length >= 4)

@@ -197,11 +197,13 @@ for (const name of fixtureNames) {
     for (const [index, chapter] of chapters.entries()) {
       const xml = compare.parseFromString(chapter, "application/xml")
       assert.equal(xml.querySelector("parsererror"), null)
-      assert.equal(parse(chapter).body.lastElementChild?.querySelector("a")?.getAttribute("href"), article.url)
+      assert.ok(!Array.from(parse(chapter).querySelectorAll("a"), link => link.textContent).includes("Source"))
       const expectedChapter = content([python.chapters[index].body_html], fixture.url)
       const actualChapter = content([chapter], fixture.url)
       assert.ok(tokenOverlap(expectedChapter.tokens, actualChapter.tokens) >= 0.95 * expectedChapter.tokens.length)
     }
+    // the source is named once, at the top of the article
+    assert.ok(Array.from(parse(chapters[0]).querySelectorAll(".post-meta a"), link => link.getAttribute("href")).includes(article.url))
     assert.equal(images.length, python.images.length)
     assert.equal(missing, 0)
     for (const [index, item] of images.entries()) {
@@ -239,7 +241,7 @@ test("bundles discussion chapters with their source and keeps image omissions sc
   const discussion = await load(nav[0].children![0].href)
   assert.equal(main.querySelector("#intro > a")?.getAttribute("href"), nav[0].children![0].href + "#reply")
   assert.equal(discussion.querySelector("#reply > a")?.getAttribute("href"), nav[0].href + "#intro")
-  assert.equal(discussion.body.lastElementChild?.querySelector("a")?.getAttribute("href"), article.url)
+  assert.equal(main.querySelector(".post-meta a")?.getAttribute("href"), article.url)
   assert.equal(discussion.documentElement.lang, "en")
   assert.equal((await load(nav[1].href)).documentElement.lang, "fr")
   assert.match(discussion.body.textContent ?? "", /1 image was left out/)

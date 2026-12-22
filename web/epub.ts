@@ -166,8 +166,7 @@ export async function makeBook(
       : ''
     const content = new XMLSerializer().serializeToString(body)
     const chapterLanguage = preferredLanguage ?? article.language ?? 'en'
-    const source=new URL(article.url).hostname==='local.invalid'?'':`<p><a href="${xml(article.url)}">Source</a></p>`
-    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}${source}`,chapterLanguage))
+    zip.file(id+'.xhtml',xhtml(title,`<h1>${xml(heading)}</h1>${metadata}${content}${notice}`,chapterLanguage))
     manifest += `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`
     spine += `<itemref idref="${id}"/>`
     return chapterMissing

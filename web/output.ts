@@ -6,37 +6,53 @@ import { sanitizeFragment, serializeWorkerHtml } from "./worker-sanitize.ts"
 
 export type PdfPageSize = "letter" | "a4" | "ereader"
 
-const pageStyles: Record<PdfPageSize, { size: string; margin: string; imageHeight: string }> = {
-  letter: { size: "letter", margin: "0.7in 0.65in", imageHeight: "8.5in" },
-  a4: { size: "A4", margin: "18mm 16mm", imageHeight: "225mm" },
-  ereader: { size: "90mm 120mm", margin: "5mm", imageHeight: "104mm" },
+const pageStyles: Record<PdfPageSize, { size: string; margin: string; imageHeight: string; figureHeight: string }> = {
+  letter: { size: "letter", margin: "0.7in 0.65in", imageHeight: "8.5in", figureHeight: "5in" },
+  a4: { size: "A4", margin: "18mm 16mm", imageHeight: "225mm", figureHeight: "130mm" },
+  ereader: { size: "90mm 120mm", margin: "5mm", imageHeight: "104mm", figureHeight: "60mm" },
 }
 
 export function printCss(size: PdfPageSize = "letter"): string {
-  return bookPrintCss(size, "Dala")
+  return bookPrintCss(size)
 }
 
-function bookPrintCss(size: PdfPageSize, title: string): string {
+function bookPrintCss(size: PdfPageSize, title?: string): string {
   const paper = pageStyles[size] ?? pageStyles.letter
-  const header = runningHeader(size, title)
-  const marginFont = `font: ${size === "ereader" ? "7pt" : "9pt"} Georgia, serif; color: #444;`
+  const small = size === "ereader"
+  const header = title === undefined ? "" : `@top-center { content: "${runningHeader(size, title)}"; ${marginFont(size)} }`
+  // the look of Dala's own PDFs: a serif page, quiet details and captions, page numbers in the corner
   return `
     @page { size:${paper.size}; margin:${paper.margin};
-      @top-center { content: "${header}"; ${marginFont} }
-      @bottom-center { content: counter(page) " / " counter(pages); ${marginFont} }
+      ${header}
+      @bottom-right { content: counter(page) " / " counter(pages); ${marginFont(size)} }
     }
-    body { margin: 0; font: ${size === "ereader" ? "10pt/1.32" : "11pt/1.5"} Georgia, serif; color: #111; }
-    h1,h2,h3,h4,h5,h6 { break-after: avoid; break-inside: avoid; overflow-wrap: anywhere; }
+    body { margin: 0; font: ${small ? "10pt/1.32" : "11pt/1.5"} ${printFont}; color: #111; background: #fff; }
+    h1,h2,h3,h4,h5,h6 { break-after: avoid; break-inside: avoid; overflow-wrap: anywhere; line-height: 1.25; margin: .9em 0 .35em; }
+    h1 { font-size: 1.45em; line-height: 1.18; margin: 0 0 .55em; }
+    h2 { font-size: 1.2em; margin: 1.05em 0 .45em; }
+    p { margin: 0 0 .7em; }
     p, li, blockquote, pre { orphans: 2; widows: 2; overflow-wrap: anywhere; }
-    a { overflow-wrap: anywhere; }
-    pre { white-space: pre-wrap; }
+    ul, ol { margin: .25em 0 .85em; padding-inline-start: 1.35em; }
+    li { margin-bottom: .28em; }
+    a { overflow-wrap: anywhere; color: #1b4f8f; }
+    hr { border: 0; border-top: 1px solid #d6d6d6; margin: 1em 0; }
+    pre { white-space: pre-wrap; background: #f0f0f0; padding: .7em; font-size: .9em; }
     img { max-width: 100%; max-height: ${paper.imageHeight}; width: auto; height: auto; }
-    figure { margin: 1em 0; break-inside: avoid; }
-    blockquote { margin-inline: 1em; }
+    figure { margin: 1em 0 .75em; break-inside: avoid; text-align: center; }
+    figure img { max-height: ${paper.figureHeight}; }
+    figure img.print-tall { max-height: calc(${paper.imageHeight} - ${small ? "15mm" : "1in"}); }
+    figcaption, .image-caption { margin: .25em auto .4em; max-width: 92%; font-size: .82em; line-height: 1.25; font-style: italic; text-align: center; color: #555; }
+    figure p.bitextual-inline-translation, figure span.bitextual-inline-translation { margin: .2em auto .6em; padding: 0; border: 0; max-width: 92%; font-size: .82em; line-height: 1.25; text-align: center; color: #666; }
+    .post-meta { border: solid #d8d8d8; border-width: 1px 0; padding: .35em 0; margin: 0 0 1em; font-size: .78em; line-height: 1.25; color: #555; }
+    .post-meta p { margin: .18em 0; }
+    .post-meta a { color: #444; }
+    .post-meta + hr, .dala-saved-meta { display: none; }
+    blockquote { margin: .85em 0; padding-inline-start: .85em; border-inline-start: 3px solid #bbb; color: #333; }
     table { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
     section.print-chapter { break-before: page; }
     .print-contents ol { padding-inline-start: 1.5em; }
     .print-contents li { margin-block: .45em; break-inside: avoid; }
+    .print-contents a { color: #111; text-decoration: none; }
     .comments ol { list-style: none; padding-left: 1em; }
     .comments > ol { padding-left: 0; }
     .comments li { margin-block: .75em; }
@@ -46,6 +62,25 @@ function bookPrintCss(size: PdfPageSize, title: string): string {
     ${translationCss}
     p.bitextual-inline-translation { break-before: avoid; }
   `
+}
+
+const printFont = '"Noto Serif", Georgia, serif'
+const marginFont = (size: PdfPageSize) => `font: ${size === "ereader" ? "7pt" : "8pt"} ${printFont}; color: #777;`
+
+/** A picture clearly taller than wide (a chart, a page) may use most of the paper's height. */
+function isTall(bytes: Uint8Array, type: string): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (type === "image/png" && bytes.length > 24) return view.getUint32(20) > view.getUint32(16) * 1.2
+  if (type === "image/gif" && bytes.length > 10) return view.getUint16(8, true) > view.getUint16(6, true) * 1.2
+  if (type !== "image/jpeg") return false
+  for (let at = 2; at + 9 < bytes.length && bytes[at] === 0xff;) {
+    const marker = bytes[at + 1]!
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return view.getUint16(at + 5) > view.getUint16(at + 7) * 1.2
+    }
+    at += 2 + view.getUint16(at + 2)
+  }
+  return false
 }
 
 function runningHeader(size: PdfPageSize, title: string, chapter?: string): string {
@@ -164,6 +199,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   let unnamed = false
   const chapterRules: string[] = []
   const imageCache = new Map<string, string>()
+  const tall = new Set<string>()
   for (const [path, id] of sections) {
     const text = await zip.file(path)?.async("string")
     const body = text && chapterBody(parser, text)
@@ -193,7 +229,7 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
       const page = "dala-" + id
       chapterRules.push(`
         section.print-chapter#${id} { page: ${page}; }
-        @page ${page} { @top-center { content: "${runningHeader(size, title, chapterTitle)}"; } }
+        @page ${page} { @top-center { content: "${runningHeader(size, title, chapterTitle)}"; ${marginFont(size)} } }
       `)
     }
     for (const element of fragment.querySelectorAll("[id]")) element.id = `${id}-${element.id}`
@@ -219,10 +255,12 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
         const printing = await imageForPrint({ type, extension: type.slice(6), bytes: packaged })
         // JSZip already exposes a fast base64 conversion for unmodified assets.
         const base64 = printing.bytes === packaged ? await file.async("base64") : encodeBase64(printing.bytes)
+        if (isTall(printing.bytes, printing.type)) tall.add(src)
         data = `data:${printing.type};base64,${base64}`
         imageCache.set(src, data)
       }
       image.src = data
+      if (tall.has(src)) image.classList.add("print-tall")
     }
     const section = doc.createElement("section")
     section.className = "print-chapter"
@@ -258,9 +296,15 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
       lists.at(-1)!.list.append(entry)
     }
   }
+  // one article needs no contents page, and its title is at the top of its first page
+  const alone = entries.querySelectorAll("li").length < 2
+  if (alone) {
+    if (doc.querySelector(".print-chapter")?.querySelector("h1,h2,h3")) contents.remove()
+    else contents.replaceWith(heading)
+  }
   if (!stylesheetUrl) {
     const style = doc.createElement("style")
-    style.textContent = bookPrintCss(size, title) + chapterRules.join("")
+    style.textContent = alone ? bookPrintCss(size) + "section.print-chapter { break-before: auto; }" : bookPrintCss(size, title) + chapterRules.join("")
     doc.head.append(style)
   }
   const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
