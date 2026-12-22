@@ -92,6 +92,8 @@ test("one article prints without a contents page or running title; tall pictures
   assert.equal(doc.querySelectorAll("h1").length, 1)
   assert.doesNotMatch(text, /@top-center/)
   assert.deepEqual(Array.from(doc.querySelectorAll("img"), image => image.classList.contains("print-tall")), [false, true])
+  const chapter = await makeBook("The Whole Survey", [{ article, page }])
+  assert.match(await renderPrintHtml(chapter.bytes, "letter"), /@top-center \{ content: "The Whole Survey"/, "a chapter names its book")
   assert.ok(!Array.from(doc.querySelectorAll("a"), link => link.textContent).includes("Source"), "the source is named once, at the top")
   assert.match(doc.querySelector(".post-meta")?.textContent ?? "", /Source:/)
 })

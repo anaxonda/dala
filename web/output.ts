@@ -296,15 +296,24 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
       lists.at(-1)!.list.append(entry)
     }
   }
-  // one article needs no contents page, and its title is at the top of its first page
-  const alone = entries.querySelectorAll("li").length < 2
-  if (alone) {
-    if (doc.querySelector(".print-chapter")?.querySelector("h1,h2,h3")) contents.remove()
+  // a list of one entry is no help: the book starts with its own first page
+  const parts = doc.querySelectorAll(".print-chapter")
+  let running: string | undefined = title
+  let rules = chapterRules.join("")
+  if (entries.querySelectorAll("li").length < 2) {
+    const first = parts[0]?.querySelector("h1,h2,h3")
+    if (first) contents.remove()
     else contents.replaceWith(heading)
+    rules += "section.print-chapter#" + parts[0]?.id + " { break-before: auto; }"
+    // one article whose heading is the title needs no running title; one chapter of a book does
+    if (parts.length < 2) {
+      rules = "section.print-chapter { break-before: auto; }"
+      if (!first || wordsOf(first) === title) running = undefined
+    }
   }
   if (!stylesheetUrl) {
     const style = doc.createElement("style")
-    style.textContent = alone ? bookPrintCss(size) + "section.print-chapter { break-before: auto; }" : bookPrintCss(size, title) + chapterRules.join("")
+    style.textContent = bookPrintCss(size, running) + rules
     doc.head.append(style)
   }
   const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
