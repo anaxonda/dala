@@ -4,10 +4,9 @@ import type { Book } from './store.ts'
 export async function bookReaderHtml(book: Book, extension: boolean) {
   const url=new URL('bitextual.js',document.baseURI).href
   const {readerHtml}=await import(url) as typeof import('./vendor/bitextual.js')
-  const html=await readerHtml(book.bytes,{resizeImage:false})
+  const html=await readerHtml(book.bytes,{resizeImage:false,bookId:book.id})
   const parser=new DOMParser()
   const doc=parser.parseFromString(html,'text/html')
-  doc.documentElement.dataset.bookId=book.id
 
   const back=doc.createElement('button')
   back.id='close-reader'
@@ -17,7 +16,9 @@ export async function bookReaderHtml(book: Book, extension: boolean) {
   const save=doc.createElement('button')
   save.id='download-reader'
   save.textContent='Save EPUB'
-  doc.querySelector('.bar')!.prepend(back,save)
+  // Back at the start, before the contents; Save at the end
+  doc.querySelector('.bar')!.prepend(back)
+  doc.querySelector('.bar')!.append(save)
   doc.querySelector('.bar-title')?.setAttribute('title',book.title)
   if(doc.documentElement.hasAttribute('data-plain')) {
     doc.querySelector('#search')?.setAttribute('aria-label','Search book')
