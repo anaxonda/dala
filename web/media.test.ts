@@ -54,6 +54,29 @@ test("builds a print document with the selected paper size and embedded images",
   }
 })
 
+test("prints an EPUB from elsewhere: package file in a folder, relative paths, SVG cover, loose HTML", async () => {
+  const zip = new JSZip()
+  zip.file("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile media-type="application/oebps-package+xml" full-path="OEBPS/content.opf"/></rootfiles></container>')
+  zip.file("OEBPS/content.opf", `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Elsewhere</dc:title></metadata><manifest>
+    <item id="cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/><item id="blank" href="text/blank.xhtml" media-type="application/xhtml+xml"/>
+    <item id="one" href="text/one%20first.xhtml" media-type="application/xhtml+xml"/><item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
+    <item id="pic" href="images/pic.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="cover"/><itemref idref="blank"/><itemref idref="one"/><itemref idref="two"/></spine></package>`)
+  zip.file("OEBPS/images/pic.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0H2V2Z"/></svg>')
+  const xhtml = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`
+  zip.file("OEBPS/text/cover.xhtml", xhtml('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="2" height="2" xlink:href="../images/pic.svg"/></svg>'))
+  zip.file("OEBPS/text/blank.xhtml", xhtml("<div> </div>"))
+  zip.file("OEBPS/text/one first.xhtml", xhtml('<h1>One</h1><p id="p">First&nbsp;words <a href="two.xhtml#q">on</a></p><img src="../images/pic.svg" alt="">'))
+  zip.file("OEBPS/text/two.xhtml", xhtml('<h1>Two<br/>parts</h1><p><i class="icon"/><img src="../images/pic.svg" alt="a &gt; b"/></p><p id="q">Last words</p>'))
+  const doc = parse(await renderPrintHtml(await zip.generateAsync({ type: "arraybuffer" }), "a4"))
+  assert.equal(doc.title, "Elsewhere")
+  assert.equal(doc.querySelectorAll(".print-chapter").length, 3, "the blank page is left out")
+  assert.equal(doc.querySelectorAll('img[src^="data:image/svg+xml;base64,"]').length, 3)
+  assert.equal(doc.querySelector("#chapter-4 i #chapter-4-q, #chapter-4 #chapter-4-q i"), null, "an empty <i/> doesn't turn what follows italic")
+  assert.equal(doc.querySelector(".print-contents li:last-child")?.textContent, "Two parts")
+  assert.match(doc.querySelector("#chapter-3")?.textContent ?? "", /First\u00a0words/)
+  assert.equal(doc.querySelector("#chapter-3 a")?.getAttribute("href"), "#chapter-4-q")
+})
+
 test("extracts lazy and responsive pictures, offscreen gallery slides, backgrounds and inline SVG", async () => {
   const article = await extract({ url, html: `<title>Field survey</title><article>
     <p>${paragraph}</p>

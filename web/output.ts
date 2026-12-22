@@ -36,10 +36,10 @@ function bookPrintCss(size: PdfPageSize, title: string): string {
     section.print-chapter { break-before: page; }
     .print-contents ol { padding-inline-start: 1.5em; }
     .print-contents li { margin-block: .45em; break-inside: avoid; }
-    .hn-comments ol { list-style: none; padding-left: 1em; }
-    .hn-comments > ol { padding-left: 0; }
-    .hn-comments li { margin-block: .75em; }
-    .hn-comments ol ol { border-left: 1px solid #aaa; }
+    .comments ol { list-style: none; padding-left: 1em; }
+    .comments > ol { padding-left: 0; }
+    .comments li { margin-block: .75em; }
+    .comments ol ol { border-left: 1px solid #aaa; }
     .nav-btn { min-width: 1.4em; display: inline-block; text-align: center; }
     .nav-btn.ghost { visibility: hidden; }
     .dala-translation-pair td { width: 50%; vertical-align: top; }
@@ -63,22 +63,27 @@ function runningHeader(size: PdfPageSize, title: string, chapter?: string): stri
 /** Build a print document from a book produced by makeBook. */
 export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "letter", stylesheetUrl?: string): Promise<string> {
   const zip = await JSZip.loadAsync(bytes)
-  const opf = await zip.file("book.opf")?.async("string")
-  if (!opf) throw new Error("This book is unavailable for printing.")
   const parser = new DOMParser()
+  // any EPUB, not only Dala's own: container.xml says where the package file is
+  const container = await zip.file("META-INF/container.xml")?.async("string")
+  const rootfile = container && /<(?:[\w-]+:)?rootfile\b[^>]*?\bfull-path\s*=\s*(["'])(.+?)\1/.exec(container)?.[2]
+  const opfPath = rootfile ? resolvePath("", rootfile) : "book.opf"
+  const opf = await zip.file(opfPath)?.async("string")
+  if (!opf) throw new Error("This book is unavailable for printing.")
   const pkg = parser.parseFromString(opf, "application/xml")
-  const items = Array.from(pkg.querySelectorAll("manifest > item"))
+  const named = (name: string) => Array.from(pkg.querySelectorAll("*")).filter(element => element.tagName.toLowerCase().replace(/^.*:/, "") === name)
+  const items = named("item")
   const manifest = new Map(items.filter(item => !item.getAttribute("properties")?.split(/\s+/).includes("nav"))
-    .map(item => [item.id, item.getAttribute("href") ?? ""]))
+    .map(item => [item.getAttribute("id") ?? "", resolvePath(opfPath, item.getAttribute("href") ?? "")]))
   const imageTypes = new Map(items.filter(item =>
-    /^image\/(?:jpeg|png|gif|webp|svg\+xml)$/.test(item.getAttribute("media-type") ?? ""))
-    .map(item => [item.getAttribute("href")!, item.getAttribute("media-type")!]))
-  const paths = Array.from(pkg.querySelectorAll("spine > itemref"), ref => manifest.get(ref.getAttribute("idref") ?? ""))
+    /^image\/(?:jpe?g|png|gif|webp|svg\+xml)$/.test(item.getAttribute("media-type") ?? ""))
+    .map(item => [resolvePath(opfPath, item.getAttribute("href") ?? ""), item.getAttribute("media-type")!.replace("jpg", "jpeg")]))
+  const paths = named("itemref").map(ref => manifest.get(ref.getAttribute("idref") ?? ""))
     .filter((path): path is string => Boolean(path))
   if (!paths.length) throw new Error("This book has no printable chapters.")
   const sections = new Map(paths.map((path, index) => [path, `chapter-${index + 1}`]))
   const doc = parser.parseFromString("<html><head></head><body></body></html>", "text/html")
-  const title = pkg.getElementsByTagName("dc:title")[0]?.textContent?.replace(/\s+/g, " ").trim() || "Dala"
+  const title = named("title")[0]?.textContent?.replace(/\s+/g, " ").trim() || "Dala"
   const csp = doc.createElement("meta")
   csp.setAttribute("http-equiv", "Content-Security-Policy")
   // Firefox resolves 'self' against about:srcdoc in the frame’s own policy.
@@ -105,15 +110,21 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   const imageCache = new Map<string, string>()
   for (const [path, id] of sections) {
     const text = await zip.file(path)?.async("string")
-    const body = text && parser.parseFromString(text, "application/xhtml+xml").querySelector("body")
+    const body = text && chapterBody(parser, text)
     if (!body) throw new Error("A chapter is unavailable for printing.")
-    const fragment = sanitizeFragment(body.innerHTML, {
+    const fragment = sanitizeFragment(closedTags(plainPictures(body.innerHTML)), {
       USE_PROFILES: { html: true },
       FORBID_TAGS: ["base", "link", "meta", "style", "iframe", "form", "input", "button", "audio", "video", "source", "track"],
       FORBID_ATTR: ["style", "srcset", "autofocus", "ping"],
     })
     if (!fragment) throw new Error("Could not prepare a chapter for printing.")
-    const chapterTitle = fragment.querySelector("h1,h2,h3")?.textContent?.replace(/\s+/g, " ").trim()
+    // an empty page (a blank between parts) needs no sheet of paper
+    // (the worker's parser gives a fragment no textContent of its own)
+    const words = Array.from(fragment.childNodes, node => node.textContent ?? "").join("")
+    if (!words.trim() && !fragment.querySelector("img")) continue
+    const titled = fragment.querySelector("h1,h2,h3")?.cloneNode(true) as Element | undefined
+    for (const br of titled?.querySelectorAll("br") ?? []) br.replaceWith(" ")
+    const chapterTitle = titled?.textContent?.replace(/\s+/g, " ").trim()
       || `Chapter ${entries.children.length + 1}`
     const entry = doc.createElement("li")
     const anchor = doc.createElement("a")
@@ -133,12 +144,12 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
       const href = link.getAttribute("href")!
       if (/^(?:https?:\/\/|mailto:)/i.test(href)) continue
       const [file, anchor] = href.split("#", 2)
-      const section = sections.get(file || path)
+      const section = sections.get(file ? resolvePath(path, file) : path)
       if (section) link.setAttribute("href", "#" + (anchor ? `${section}-${anchor}` : section))
       else link.removeAttribute("href")
     }
     for (const image of fragment.querySelectorAll("img")) {
-      const src = image.getAttribute("src") ?? ""
+      const src = resolvePath(path, image.getAttribute("src") ?? "")
       const type = imageTypes.get(src)
       const file = type && zip.file(src)
       if (!file || !type) {
@@ -169,6 +180,42 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   }
   const body = globalThis.window?.document ? doc.body.outerHTML : serializeWorkerHtml(doc.body)
   return `<!doctype html><html><head><meta charset="utf-8">${doc.head.innerHTML}<title>${escapeHtml(title)}</title></head>${body}</html>`
+}
+
+/** A file's path inside the EPUB, from a link in the file at `from`. */
+function resolvePath(from: string, href: string): string {
+  let path = href.split(/[?#]/)[0]!
+  try { path = decodeURIComponent(path) } catch { /* a bare % stays as it is */ }
+  const parts = path.startsWith("/") ? [] : from.split("/").slice(0, -1)
+  for (const part of path.split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  return parts.join("/")
+}
+
+function chapterBody(parser: DOMParser, text: string): Element | null {
+  const strict = parser.parseFromString(text, "application/xhtml+xml")
+  // malformed XHTML (an undeclared &nbsp;, an unclosed tag) is read as a browser reads HTML
+  if (strict.querySelector("parsererror") || !strict.querySelector("body")) {
+    return parser.parseFromString(text, "text/html").querySelector("body")
+  }
+  return strict.querySelector("body")
+}
+
+const voidTags = new Set("area base br col embed hr img input link meta param source track wbr".split(" "))
+/** XHTML's <i/> is an empty element, but HTML would read it as opening italics for all that follows. */
+function closedTags(html: string): string {
+  return html.replace(/<([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^"'<>])*?)\s*\/>/gi, (tag, name: string, attributes: string) =>
+    voidTags.has(name.toLowerCase()) ? tag : `<${name}${attributes}></${name}>`)
+}
+
+/** Covers are often an SVG around one picture; keep the picture. */
+function plainPictures(html: string): string {
+  return html.replace(/<(?:svg:)?svg\b[\s\S]*?<\/(?:svg:)?svg>/gi, svg => {
+    const picture = /<(?:svg:)?image\b[^>]*?\b(?:xlink:)?href\s*=\s*(["'])(.*?)\1/i.exec(svg)?.[2]
+    return picture ? `<img src="${picture}" alt=""/>` : svg
+  })
 }
 
 function encodeBase64(bytes: Uint8Array): string {
