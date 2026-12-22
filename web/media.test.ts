@@ -77,6 +77,30 @@ test("prints an EPUB from elsewhere: package file in a folder, relative paths, S
   assert.equal(doc.querySelector("#chapter-3 a")?.getAttribute("href"), "#chapter-4-q")
 })
 
+test("the PDF's contents page is the book's own: nav page or NCX, chapters inside one file, parts nested", async () => {
+  const xhtml = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title/></head><body>${body}</body></html>`
+  const nav = xhtml(`<nav epub:type="landmarks"><ol><li><a href="t/a.xhtml">Start</a></li></ol></nav><nav epub:type="toc"><ol><li><a href="t/a.xhtml">Part One</a>
+    <ol><li><a href="t/a.xhtml#c1">I. Morning</a></li><li><a href="t/a.xhtml#c2">II. Noon</a></li></ol></li><li><a href="t/b.xhtml#lost">Part Two</a></li><li><a href="t/gone.xhtml">Gone</a></li></ol></nav>`)
+  const ncx = `<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint id="1"><navLabel><text>Part One</text></navLabel><content src="t/a.xhtml"/>
+    <navPoint id="2"><navLabel><text>I. Morning</text></navLabel><content src="t/a.xhtml#c1"/></navPoint><navPoint id="3"><navLabel><text>II. Noon</text></navLabel><content src="t/a.xhtml#c2"/></navPoint></navPoint>
+    <navPoint id="4"><navLabel><text>Part Two</text></navLabel><content src="t/b.xhtml#lost"/></navPoint></navMap></ncx>`
+  for (const [name, item, text] of [
+    ["nav.xhtml", '<item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>', nav],
+    ["toc.ncx", '<item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/>', ncx],
+  ] as const) {
+    const zip = new JSZip()
+    zip.file("META-INF/container.xml", '<container><rootfiles><rootfile full-path="O/b.opf"/></rootfiles></container>')
+    zip.file("O/b.opf", `<package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest>${item}<item id="a" href="t/a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="t/b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`)
+    zip.file("O/" + name, text)
+    zip.file("O/t/a.xhtml", xhtml('<p id="c1">Early</p><p id="c2">Later</p>'))
+    zip.file("O/t/b.xhtml", xhtml("<p>Last</p>"))
+    const doc = parse(await renderPrintHtml(await zip.generateAsync({ type: "arraybuffer" }), "a4"))
+    assert.deepEqual(Array.from(doc.querySelectorAll(".print-contents a"), a => `${a.textContent} ${a.getAttribute("href")}`),
+      ["Part One #chapter-1", "I. Morning #chapter-1-c1", "II. Noon #chapter-1-c2", "Part Two #chapter-2"], name)
+    assert.deepEqual(Array.from(doc.querySelectorAll(".print-contents ol ol a"), a => a.textContent), ["I. Morning", "II. Noon"], name)
+  }
+})
+
 test("extracts lazy and responsive pictures, offscreen gallery slides, backgrounds and inline SVG", async () => {
   const article = await extract({ url, html: `<title>Field survey</title><article>
     <p>${paragraph}</p>

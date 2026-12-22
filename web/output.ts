@@ -61,6 +61,59 @@ function runningHeader(size: PdfPageSize, title: string, chapter?: string): stri
 }
 
 /** Build a print document from a book produced by makeBook. */
+const localName = (element: Element) => element.tagName.toLowerCase().replace(/^.*:/, "")
+const wordsOf = (element: Element | null | undefined) => element?.textContent?.replace(/\s+/g, " ").trim() ?? ""
+
+interface TocEntry { title: string; path: string; anchor: string; depth: number }
+
+/** The book's own table of contents: its nav page, or an EPUB 2 book's NCX. */
+async function tableOfContents(zip: JSZip, parser: DOMParser, items: Element[], opfPath: string): Promise<TocEntry[]> {
+  const entries: TocEntry[] = []
+  const add = (title: string, href: string | null | undefined, depth: number, from: string) => {
+    if (!title || !href) return
+    const [file = "", anchor = ""] = href.split("#", 2)
+    let id = anchor
+    try { id = decodeURIComponent(anchor) } catch { /* as written */ }
+    entries.push({ title, path: file ? resolvePath(from, file) : from, anchor: id, depth })
+  }
+  const read = async (item: Element | undefined) => {
+    const path = item && resolvePath(opfPath, item.getAttribute("href") ?? "")
+    const text = path && await zip.file(path)?.async("string")
+    return text ? { path, text } : undefined
+  }
+  const page = await read(items.find(item => item.getAttribute("properties")?.split(/\s+/).includes("nav")))
+  if (page) {
+    const navs = Array.from(parser.parseFromString(closedTags(page.text), "text/html").querySelectorAll("nav"))
+    const nav = navs.find(nav => nav.getAttribute("epub:type")?.split(/\s+/).includes("toc")) ?? navs[0]
+    const walk = (list: Element, depth: number) => {
+      for (const item of list.children) {
+        if (localName(item) !== "li") continue
+        const link = Array.from(item.children).find(child => localName(child) === "a")
+        add(wordsOf(link), link?.getAttribute("href"), depth, page.path)
+        for (const child of item.children) if (localName(child) === "ol") walk(child, depth + 1)
+      }
+    }
+    const list = nav?.querySelector("ol")
+    if (list) walk(list, 0)
+  }
+  if (entries.length) return entries
+  const ncx = await read(items.find(item => item.getAttribute("media-type") === "application/x-dtbncx+xml"))
+  if (ncx) {
+    const walk = (parent: Element, depth: number) => {
+      for (const point of parent.children) {
+        if (localName(point) !== "navpoint") continue
+        const child = (name: string) => Array.from(point.children).find(element => localName(element) === name)
+        add(wordsOf(child("navlabel")), child("content")?.getAttribute("src"), depth, ncx.path)
+        walk(point, depth + 1)
+      }
+    }
+    const map = Array.from(parser.parseFromString(ncx.text, "application/xml").querySelectorAll("*"))
+      .find(element => localName(element) === "navmap")
+    if (map) walk(map, 0)
+  }
+  return entries
+}
+
 export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "letter", stylesheetUrl?: string): Promise<string> {
   const zip = await JSZip.loadAsync(bytes)
   const parser = new DOMParser()
@@ -106,6 +159,8 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
   const entries = doc.createElement("ol")
   contents.append(heading, label, entries)
   doc.body.append(contents)
+  const toc = await tableOfContents(zip, parser, items, opfPath)
+  let unnamed = false
   const chapterRules: string[] = []
   const imageCache = new Map<string, string>()
   for (const [path, id] of sections) {
@@ -124,8 +179,9 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     if (!words.trim() && !fragment.querySelector("img")) continue
     const titled = fragment.querySelector("h1,h2,h3")?.cloneNode(true) as Element | undefined
     for (const br of titled?.querySelectorAll("br") ?? []) br.replaceWith(" ")
-    const chapterTitle = titled?.textContent?.replace(/\s+/g, " ").trim()
-      || `Chapter ${entries.children.length + 1}`
+    const named = wordsOf(titled) || toc.find(entry => entry.path === path)?.title
+    if (!named) unnamed = true
+    const chapterTitle = named || `Chapter ${entries.children.length + 1}`
     const entry = doc.createElement("li")
     const anchor = doc.createElement("a")
     anchor.setAttribute("href", "#" + id)
@@ -172,6 +228,34 @@ export async function renderPrintHtml(bytes: ArrayBuffer, size: PdfPageSize = "l
     section.id = id
     section.append(fragment)
     doc.body.append(section)
+  }
+  // several chapters can share one file, and some files (a cover, a title page)
+  // have no name: then the book's own contents list is better than one line a file
+  const ids = new Set(Array.from(doc.querySelectorAll(".print-chapter, .print-chapter [id]"), element => element.id))
+  const listed = toc.flatMap(({ title, path, anchor, depth }) => {
+    const section = sections.get(path)
+    if (!section || !ids.has(section)) return []
+    const place = `${section}-${anchor}`
+    return [{ title, depth, target: anchor && ids.has(place) ? place : section }]
+  })
+  if (listed.length && (unnamed || listed.length > entries.children.length)) {
+    entries.replaceChildren()
+    const lists = [{ depth: 0, list: entries as Element }]
+    for (const { title, depth, target } of listed) {
+      while (lists.length > 1 && lists.at(-1)!.depth > depth) lists.pop()
+      const last = lists.at(-1)!
+      if (depth > last.depth && last.list.lastElementChild) {
+        const list = doc.createElement("ol")
+        last.list.lastElementChild.append(list)
+        lists.push({ depth, list })
+      }
+      const entry = doc.createElement("li")
+      const link = doc.createElement("a")
+      link.setAttribute("href", "#" + target)
+      link.textContent = title
+      entry.append(link)
+      lists.at(-1)!.list.append(entry)
+    }
   }
   if (!stylesheetUrl) {
     const style = doc.createElement("style")
