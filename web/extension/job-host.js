@@ -4,6 +4,8 @@ import {draft,drafts} from '../jobs.ts'
 
 const app = browser.runtime.getURL('app/index.html')
 let frame
+/** Firefox for Android never answers downloads.download for a book made here: the visible page saves it instead. */
+export const canSaveHidden = async () => (await browser.runtime.getPlatformInfo().catch(() => null))?.os !== 'android'
 export async function hiddenJob(url) {
     if (globalThis.chrome?.offscreen) {
         await chrome.offscreen.createDocument({
@@ -23,7 +25,7 @@ async function serve(message, sender) {
     const {task, keys, name, url} = message
     if (task === 'continue') {
         const job = await draft(message.id)
-        if (!job || job.fields.format !== 'epub' || job.fields.translation || job.fields['ai-summary']) return
+        if (!job || !await canSaveHidden() || job.fields.format !== 'epub' || job.fields.translation || job.fields['ai-summary']) return
         const page = new URL(app)
         page.searchParams.set('hidden','1')
         page.searchParams.set('continued','1')
@@ -61,7 +63,7 @@ browser.runtime.onMessage.addListener((message,sender,respond)=>{
 // Paid, interactive, and partially delivered jobs always need a manual resume.
 browser.runtime.onStartup?.addListener(async()=>{
     const job=(await drafts()).find(j=>j.automatic && Date.now()-j.created < 86400000)
-    if(!job) return
+    if(!job || !await canSaveHidden()) return
     const url=new URL(app)
     url.searchParams.set('hidden','1')
     url.searchParams.set('resume',job.id)

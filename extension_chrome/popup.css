@@ -136,3 +136,12 @@ input[type="checkbox"] { margin-right: 5px; }
 .queue-editor-panel { margin-bottom: 14px; font-size: 11px; color: #555; }
 .queue-editor-panel summary { cursor: pointer; padding: 5px 0; }
 .queue-editor-panel .queue-editor { margin-top: 5px; font-size: 11px; height: 120px; }
+
+/* Firefox for Android shows the popup as a full page: fill it, with room for a finger */
+@media (pointer: coarse) and (max-width: 700px) {
+    body { width: auto; }
+    .tab-btn { padding: 14px 12px; }
+    .action-btn { padding: 15px; }
+    input[type="checkbox"] { width: 20px; height: 20px; }
+    .small-btn { padding: 10px 12px; }
+}

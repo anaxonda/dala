@@ -1,6 +1,6 @@
 import {urlHandler} from "./url-background.js";
 import {captureUrl} from "./url-engine.ts";
-import {hiddenJob} from './job-host.js';
+import {canSaveHidden, hiddenJob} from './job-host.js';
 import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
@@ -141,7 +141,7 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
             await browser.storage.local.set({[key]: payload});
             url.searchParams.set(mode, "1");
             url.searchParams.set("capture", key);
-            if (mode === "download" && payload.options?.outputFormat === "epub" &&
+            if (mode === "download" && payload.options?.outputFormat === "epub" && await canSaveHidden() &&
                 (payload.options.openBlocked || ![captures].flat().some(page => page.verification))) {
                 url.searchParams.set("hidden","1");
                 try { return await hiddenJob(url); }

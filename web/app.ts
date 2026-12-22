@@ -25,6 +25,9 @@ const $ = (id:string)=>document.getElementById(id) as HTMLInputElement
 const status = (s:string)=>{ $('status').textContent=s }
 const params = new URLSearchParams(location.search)
 const extension = /^(moz|chrome)-extension:$/.test(location.protocol)
+// Firefox for Android drops a save that a page asks for as it opens: show the
+// progress and the finished book at the top, saved with a tap.
+const tapToSave = extension && !params.has('hidden') && params.has('download') && /Android/.test(navigator.userAgent)
 const form=optionsForm(extension,status)
 const publicSite = location.origin === 'https://anaxonda.github.io' && /^\/dala(?:\/|$)/.test(location.pathname)
 const archiveDates = new Set<string>()
@@ -187,11 +190,7 @@ function render() {
     const row=document.createElement('li')
     const title=document.createElement('span')
     title.textContent=book.title
-    row.append(title,action('Read',async()=>{
-      reader.srcdoc=await bookReaderHtml(book,extension)
-      reading=book
-      dialog.showModal()
-    }),action('Save EPUB',async()=>download(book.bytes,book.title+'.epub')),action('Remove',async()=>{
+    row.append(title,action('Read',()=>openBook(book)),action('Save EPUB',async()=>download(book.bytes,book.title+'.epub')),action('Remove',async()=>{
       await records('books',book.id).catch(e=>{ if(persistent) throw e })
       books=books.filter(b=>b!==book)
       render()
@@ -226,6 +225,30 @@ async function add(page:Queued) {
   channel?.postMessage('queue')
   render()
   return queue.length
+}
+async function openBook(book:Book) {
+  reader.srcdoc=await bookReaderHtml(book,extension)
+  reading=book
+  dialog.showModal()
+}
+function showMaking() {
+  const panel=document.createElement('section')
+  panel.id='made'
+  const heading=document.createElement('h2')
+  heading.textContent='Making your book'
+  panel.append(heading,$('progress'),$('status'),document.querySelector('.job-actions')!)
+  $('hint').parentElement!.prepend(panel)
+}
+function showMade(book:Book) {
+  const panel=$('made')
+  panel.querySelector('h2')!.textContent='Your book is ready'
+  const buttons=document.createElement('div')
+  buttons.className='row'
+  const saving=action('Save EPUB',async()=>download(book.bytes,book.title+'.epub'))
+  saving.className=''
+  buttons.append(saving,action('Read',()=>openBook(book)))
+  panel.querySelector('.row')?.remove()
+  panel.querySelector('h2')!.after(buttons)
 }
 async function save(title:string,bytes:ArrayBuffer) {
   const book={title,bytes,id:crypto.randomUUID()}
@@ -635,7 +658,7 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
     const url=URL.createObjectURL(new Blob([bytes],{type:'application/epub+zip'}))
     const name=(title.replace(/[\\/:*?"<>|]/g,'_').replace(/^\.+/,'').slice(0,120)||'Dala')+'.epub'
     await host('save',{url,name})
-  } else download(bytes,title+'.epub')
+  } else if(!tapToSave) download(bytes,title+'.epub')
   advance(1,1)
   for(const [index,{page,article}] of chapters.entries()){
     const row=queue.find(q=>q.url===page.url && q.added===page.added)
@@ -647,6 +670,7 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
   }
   if(persistent) channel?.postMessage('queue')
   await save(title,bytes)
+  if(tapToSave && !pdf) showMade(books[0])
   status((pdf?'Choose Save as PDF in the print dialog.':'EPUB ready.')+(missing?' '+omission(missing)+'.':'')+
     (retryPages.length?' Skipped '+retryPages.length+' pages. Retry to make a separate book.':''))
 }
@@ -825,6 +849,7 @@ async function start(){
     const skipped=checked.map(page=>page.url).join(', ')
     return status(verificationAdvice+(received.length>1?' Check required for '+skipped+'. Other pages are in the queue.':''))
   }
+  if(tapToSave) showMaking()
   if(params.has('download')) await queueAction(async()=>{
     const options=form.read()
     const selected=options.feed?(await discoverFeedLinks(pages.map(p=>p.url),options,network)).map(url=>({url})):pages
