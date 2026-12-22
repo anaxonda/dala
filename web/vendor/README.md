@@ -1,9 +1,9 @@
 # Bitextual reader
 
 [Bitextual's published browser bundle](https://anaxonda.github.io/bitextual-epub/lib/bitextual.js)
-is pinned to [b79059dff4c3f39a7751b0c3bb3111b8bbcda504](https://github.com/anaxonda/bitextual-epub/commit/b79059dff4c3f39a7751b0c3bb3111b8bbcda504),
+is pinned to [6a8592f2231658453e5d0b6027c1669ced03fc21](https://github.com/anaxonda/bitextual-epub/commit/6a8592f2231658453e5d0b6027c1669ced03fc21),
 the bundle's exported `version`. The SHA-256 of `bitextual.js` is
-`cb4e25df3b5eecd48629415f6e2c4d6fcfce3f3485851b721638c74baa15cce4`.
+`be6be2f483352a778aa835d3c25ecdd33df4c83ac66a63198833c3132fb490f2`.
 `bitextual.js.LEGAL.txt` is the companion notice from the same published directory.
 
 Dala builds and serves this local copy for the website and both extension

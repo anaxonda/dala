@@ -5,6 +5,7 @@ import {verificationPending} from "../verification.ts";
 import {approved} from "./sites.js";
 import {extensionOptions} from '../extension-options.ts';
 import {youtubeFrames, youtubeVideoId} from "../video.ts";
+import {drafts} from "../jobs.ts";
 import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
 
 (() => {
@@ -122,6 +123,23 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
         return null;
     }
 
+    /** The open "Reading queue & books" tab, if it answers. */
+    async function openToolsTab(message) {
+        const answer = await browser.runtime.sendMessage({action: "dala-tools", ...message}).catch(() => null);
+        if (!answer?.tab) return false;
+        await browser.tabs.update(answer.tab, {active: true});
+        return true;
+    }
+
+    // Queueing and reading happen in epub-tools, packaged as tools/. The job
+    // page (app/) makes the popup's downloads.
+    async function openTools(key) {
+        if (await openToolsTab({key})) return;
+        const url = new URL(browser.runtime.getURL("tools/index.html"));
+        if (key) url.searchParams.set("capture", key);
+        await browser.tabs.create({url: url.href});
+    }
+
     async function openApp(mode, captures, title = '') {
         const url = new URL(browser.runtime.getURL("app/index.html"));
         let key;
@@ -149,7 +167,8 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
             }
         }
         try {
-            await browser.tabs.create({url: url.href});
+            if (__TOOLS__ && mode !== "download") await openTools(key);
+            else await browser.tabs.create({url: url.href});
         } catch (error) {
             if (key) await browser.storage.local.remove(key);
             throw error;
@@ -256,6 +275,17 @@ import {isPdfUrl,pdfDocumentUrl} from "../pdf-source.ts";
     browser.runtime.onMessage.addListener((message, sender, respond) => {
         if (message?.action === "dala-capture-url" || message?.action === "dala-cancel-url") {
             handleUrl(message, sender).then(respond, () => respond({error: "unsupported"}));
+            return true;
+        }
+        if (message?.action === "dala-tools-state") {
+            if (sender.url?.split(/[?#]/)[0] !== browser.runtime.getURL("tools/index.html")) return;
+            Promise.all([browser.storage.local.get("urlQueue"), drafts()]).then(
+                ([{urlQueue}, unfinished]) => respond({
+                    tab: sender.tab?.id,
+                    queue: (urlQueue ?? []).map(item => typeof item === "string" ? item : item.url).filter(isPage),
+                    drafts: unfinished.length,
+                }),
+                () => respond({queue: [], drafts: 0}));
             return true;
         }
         if (message?.action === "dala-video-frames") {

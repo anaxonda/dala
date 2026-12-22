@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -142,6 +143,29 @@ def check_epub(data, title=None, captured_text=CAPTURED_TEXT):
             assert f"<dc:title>{title}</dc:title>".encode() in epub.read(package)
 
 
+def tools_epub(app):
+    """Make the listed pages into a book on the "Reading queue & books" page, and download it."""
+    app.locator("#make").click()
+    menu = app.locator("#result-books details.menu").first
+    menu.locator("summary").click(timeout=60000)
+    with app.expect_download() as download:
+        menu.locator("button", has_text=re.compile("EPUB")).first.click()
+    return download.value.path().read_bytes()
+
+
+def check_tools_reader(app):
+    """The reader runs there: its packaged script, its style, and a way back."""
+    refused = []
+    app.on("console", lambda message: "Content Security Policy" in message.text and refused.append(message.text))
+    app.locator("#book-list").get_by_role("button", name="Read").first.click()
+    frame = app.frame_locator("#reader-frame")
+    frame.locator(".bar #view-btn").click()
+    frame.locator("#view-btn[aria-expanded=true]").wait_for()
+    assert not refused, refused
+    frame.locator("#bt-back").click()
+    app.locator("#reader").wait_for(state="hidden")
+
+
 def chromium_test(url, scratch, server=None):
     extension = BUILD / "extension-chromium"
     with sync_playwright() as playwright:
@@ -199,12 +223,13 @@ def chromium_test(url, scratch, server=None):
             with context.expect_page() as new_tab:
                 assert article.evaluate(BOOKMARKLET)
             app = new_tab.value
-            app.locator("#queue").get_by_text(url, exact=False).wait_for()
-            with app.expect_download() as download:
-                app.locator("#download").click()
-            check_epub(download.value.path().read_bytes())
-            app.locator("#queue").get_by_role("button", name=f"Remove {url} from the queue", exact=True).click()
-            app.locator("#queue li").wait_for(state="detached")
+            app.wait_for_url("chrome-extension://*/tools/index.html**")
+            row = app.locator(f'#queue li.ok[data-url="{url}"]')
+            row.wait_for()
+            check_epub(tools_epub(app))
+            row.get_by_role("button", name="Remove").click()
+            row.wait_for(state="detached")
+            check_tools_reader(app)
             app.close()
 
             large_page = context.new_page()
@@ -213,10 +238,8 @@ def chromium_test(url, scratch, server=None):
             with context.expect_page() as new_tab:
                 assert large_page.evaluate(BOOKMARKLET)
             app = new_tab.value
-            app.locator("#queue li").filter(has_text=url + "?large=1").get_by_text("Ready", exact=True).wait_for()
-            with app.expect_download() as download:
-                app.locator("#download").click()
-            check_epub(download.value.path().read_bytes(), captured_text=CAPTURED_LARGE_TEXT)
+            app.locator(f'#queue li.ok[data-url="{url}?large=1"]').wait_for()
+            check_epub(tools_epub(app), captured_text=CAPTURED_LARGE_TEXT)
             app.close()
             large_page.close()
 

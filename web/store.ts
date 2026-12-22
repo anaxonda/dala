@@ -1,7 +1,8 @@
 // Adapted from bitextual-epub packages/web/src/store.ts (see vendor/README.md).
 // The queue is keyed by URL so two bookmarklet tabs cannot overwrite each other.
 import type { Capture } from './types.ts'
-export interface Book {id:string, title:string, bytes:ArrayBuffer}
+import type { TranslationDisplay } from './translate.ts'
+export interface Book {id:string, title:string, bytes:ArrayBuffer, display?:TranslationDisplay}
 interface Stores {queue: Capture; books: Book}
 let opened:Promise<IDBDatabase> | undefined
 function database() {

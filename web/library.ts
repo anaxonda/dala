@@ -13,6 +13,7 @@ import { linkedQueue } from "./linked.ts"
 export { linkedStatus } from "./linked.ts"
 import { isRelayFetcher, relayAdvice } from "./relay.ts"
 export { relay } from "./relay.ts"
+export { extensionFetcher } from "./extension-fetcher.ts"
 export { printCss } from "./output.ts"
 
 interface Job {

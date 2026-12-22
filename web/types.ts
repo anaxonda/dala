@@ -26,6 +26,7 @@ export interface Article {
   discussionLayout?: "nested" | "siblings"
   discussionHeading?: string
   pageNavigation?: boolean
+  titleTranslation?: { text: string; language: string }
   linkedArticle?: { url: string; title?: string; author?: string }
   missingLinkedArticle?: string
 }

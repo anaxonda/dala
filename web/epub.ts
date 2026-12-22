@@ -1,3 +1,4 @@
+import { translationCss } from './bilingual.ts'
 import JSZip from 'jszip'
 import { webUrl } from './drivers/shared.ts'
 import { imageData, optimizeImage, type ImageOptions } from './media.ts'
@@ -20,9 +21,7 @@ const xhtml = (title: string, body: string, language: string) =>
   .nav-bar{white-space:nowrap;margin-left:.5em}
   .nav-btn{display:inline-block;min-width:1.4em;text-align:center}
   .nav-btn.ghost{visibility:hidden}
-  .dala-translation-pair{width:100%;table-layout:fixed}
-  .dala-translation-pair td{width:50%;vertical-align:top;overflow-wrap:anywhere}
-  .dala-translation{font-style:italic}
+  ${translationCss}
   </style></head><body>${body}</body></html>`
 
 interface TocEntry {
@@ -61,6 +60,10 @@ function tocNcx(title: string, identifier: string, entries: TocEntry[]): string 
       <docTitle><text>${xml(title)}</text></docTitle>
       <navMap>${navMap}</navMap>
     </ncx>`
+}
+
+function titleTranslation({ titleTranslation: title }: Article): string {
+  return title ? `<p class="bitextual-inline-translation bitextual-machine-translation" lang="${xml(title.language)}" xml:lang="${xml(title.language)}"><span class="bitextual-inline-content">${xml(title.text)}</span></p>` : ''
 }
 
 function articleMetadata(article: Article, savedAt: string): string {
@@ -201,7 +204,7 @@ export async function makeBook(
         heading:section.classList.contains('hn-comments') ? article.discussionHeading : undefined,
       })
     }
-    const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:articleMetadata(article,savedAt)}
+    const main = {id,title:article.linkedArticle?.title || article.title,body:fragment,metadata:titleTranslation(article)+articleMetadata(article,savedAt)}
     const chapterFilesByAnchor = pdfAnchors.get(page.url) ?? new Map<string, string>()
     for (const chapter of [main, ...discussions]) {
       for (const element of chapter.body.querySelectorAll('[id]')) {

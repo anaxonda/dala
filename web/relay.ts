@@ -1,6 +1,12 @@
 type RelayFetcher = (address: string, init?: RequestInit) => Promise<Response>
 const interactiveFetchers = new WeakMap<RelayFetcher, Copy>()
 
+/** Marks a fetcher that may wait for a person, so the usual 20 seconds don't apply. */
+export function interactive(fetcher: RelayFetcher, copy: Copy) {
+  interactiveFetchers.set(fetcher, copy)
+  return fetcher
+}
+
 export function relayAdvice(fetcher?: (address: string, init: RequestInit) => Promise<Response>) {
   const copy = fetcher && interactiveFetchers.get(fetcher as RelayFetcher)
   if (copy?.appName || copy?.addHint) return advice(copy)

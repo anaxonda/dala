@@ -163,9 +163,8 @@ def check_shortcuts(chromium, server, scratch, engine):
             with context.expect_page(timeout=15000) as new_page:
                 article.keyboard.press("Control+Shift+KeyQ")
             app = new_page.value
-            app.wait_for_url("chrome-extension://*/app/index.html**")
-            row = app.locator("#queue li").filter(has=app.get_by_role("link", name=url, exact=True))
-            row.get_by_text("Ready", exact=True).wait_for()
+            app.wait_for_url("chrome-extension://*/tools/index.html**")
+            app.locator(f'#queue li.ok[data-url="{url}"]').wait_for()
             assert len(opened) == 1
             assert not worker.evaluate("async () => (await chrome.storage.local.get('urlQueue')).urlQueue")
             assert not any(path == "/ping" or path.startswith("/jobs") for _, path in server.requests)

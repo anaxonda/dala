@@ -105,6 +105,7 @@ function init(runtime) {
 let instance;
 function engine() { return instance ??= init(globalThis.document ? globalThis : workerDom()); }
 export const relay = (...args)=>engine().relay(...args);
+export const extensionFetcher = (...args)=>engine().extensionFetcher(...args);
 export const fromPdf = (...args)=>engine().fromPdf(...args);
 export const capture = (...args)=>engine().capture(...args);
 export const linkedStatus = (...args)=>engine().linkedStatus(...args);

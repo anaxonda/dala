@@ -1,3 +1,4 @@
+import { languageCode, passages, placeTranslation } from "./bilingual.ts"
 import { part, storePart } from "./jobs.ts"
 import type { Article } from "./types.ts"
 
@@ -282,42 +283,6 @@ async function translateTexts(source: string[], options: TranslationOptions, sig
   return plans.map(plan => plan.map(piece => piece.text).join(""))
 }
 
-function sideBySide(doc: Document, original: Node, translated: HTMLElement) {
-  const table = doc.createElement("table")
-  table.className = "dala-translation-pair"
-  const row = table.insertRow()
-  original.parentNode!.insertBefore(table, original)
-  row.insertCell().append(original)
-  row.insertCell().append(translated)
-}
-
-function addFootnote(doc: Document, original: Text | Element, translation: string, language: string, number: number) {
-  const id = `dala-translation-${number}`
-  const reference = doc.createElement("a")
-  reference.id = id + "-ref"
-  reference.href = "#" + id
-  reference.setAttribute("epub:type", "noteref")
-  reference.setAttribute("role", "doc-noteref")
-  reference.textContent = `[${number}]`
-  const note = doc.createElement("aside")
-  note.id = id
-  note.setAttribute("epub:type", "footnote")
-  note.setAttribute("role", "doc-footnote")
-  const back = doc.createElement("a")
-  back.href = "#" + reference.id
-  back.textContent = `[${number}]`
-  const text = doc.createElement("span")
-  text.lang = language
-  text.textContent = translation
-  note.append(back, " ", text)
-  const element = "append" in original ? original : original.parentElement
-  if ("append" in original) original.append(" ", reference)
-  else original.after(" ", reference)
-  // Keep note targets in the same spine document after discussion splitting.
-  const container = element?.closest(".comments") ?? doc.body
-  container.append(note)
-}
-
 export async function translate(article: Article, options: TranslationOptions, signal?: AbortSignal): Promise<Article> {
   if (!options.provider.trim()) return article
   const language = options.language.trim()
@@ -327,7 +292,7 @@ export async function translate(article: Article, options: TranslationOptions, s
   const walker = input.createTreeWalker(input.body, 4)
   const texts: Text[] = []
   const ignored = [
-    "code", "pre", "kbd", "samp", "script", "style", "textarea", ".nav-bar", ".post-meta",
+    "code", "pre", "kbd", "samp", "script", "style", "textarea", ".nav-bar", ".post-meta", ".comment-header",
     ".comments > h2:first-child", 'h2[id^="page_"]',
     ...(scope === "article" ? ["figcaption", "caption", ".caption", ".image-caption", ".image-alt", ".wp-caption-text"] : []),
     ...(scope !== "all-readable" ? [".comments", ".forum-post"] : []),
@@ -336,68 +301,35 @@ export async function translate(article: Article, options: TranslationOptions, s
     const node = walker.currentNode as Text
     if (!node.parentElement?.closest(ignored) && /\p{L}/u.test(node.data)) texts.push(node)
   }
+  const lang = languageCode(language)
   const separateTitle = article.linkedArticle?.title
   const titles = separateTitle ? [article.title, separateTitle] : [article.title]
-  const result = await translateTexts([...titles, ...texts.map(node => node.data)], options, signal)
-  const [title, linkedTitle] = result
-  const translated = result.slice(titles.length)
   if (display === "replace") {
-    texts.forEach((node, index) => { node.data = translated[index] })
+    const result = await translateTexts([...titles, ...texts.map(node => node.data)], options, signal)
+    const [title, linkedTitle] = result
+    texts.forEach((node, index) => { node.data = result[titles.length + index] })
     const linkedArticle = separateTitle ? { ...article.linkedArticle!, title: linkedTitle || separateTitle } : article.linkedArticle
-    return { ...article, title: title || article.title, ...(linkedArticle && { linkedArticle }), language, html: input.body.innerHTML }
+    return { ...article, title: title || article.title, ...(linkedArticle && { linkedArticle }), language: lang, html: input.body.innerHTML }
   }
 
-  const groups = new Map<Element | Text, { node: Text; translation: string }[]>()
-  texts.forEach((node, index) => {
-    const translation = translated[index]
-    if (translation === node.data) return
-    const block = node.parentElement?.closest("p, h1, h2, h3, h4, h5, h6, figcaption, caption, td, th")
-    const group = block && !block.querySelector("img, svg, audio, video, br + br, p, ul, ol, table") ? block : node
-    groups.set(group, [...groups.get(group) ?? [], { node, translation }])
+  // Beside the original, whole passages: a link or emphasis doesn't cut a
+  // sentence into fragments. The layout chosen is made when the book is saved.
+  const sources = passages(input, texts)
+  const plain = (text: string) => text.replace(/\s+/g, " ").trim()
+  const originals = sources.map(source => {
+    const copy = source.cloneNode(true) as Element
+    copy.querySelectorAll(".nav-bar, script, style").forEach(node => node.remove())
+    copy.querySelectorAll("br").forEach(node => node.replaceWith(" "))
+    return plain(copy.textContent ?? "")
   })
-  let number = 0
-  for (const [group, values] of groups) {
-    const element = group.nodeType === 1 ? group as Element : null
-    const inline = !element || /^(?:figcaption|caption|td|th)$/i.test(element.tagName) ||
-      !!element.closest("table, figcaption")
-    const result = input.createElement(inline ? "span" : "div")
-    result.className = "dala-translation"
-    result.lang = language
-    if (element) {
-      const clone = element.cloneNode(true) as Element
-      const originals = input.createTreeWalker(element, 4)
-      const copies = input.createTreeWalker(clone, 4)
-      const map = new Map(values.map(({ node, translation }) => [node, translation]))
-      while (originals.nextNode() && copies.nextNode()) {
-        const translation = map.get(originals.currentNode as Text)
-        if (translation !== undefined) (copies.currentNode as Text).data = translation
-      }
-      clone.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"))
-      result.append(...clone.childNodes)
-    } else result.textContent = values[0].translation.trim()
-
-    if (display === "popup_footnote") {
-      while (input.getElementById(`dala-translation-${number + 1}`) || input.getElementById(`dala-translation-${number + 1}-ref`)) number++
-      addFootnote(input, group, result.textContent ?? "", language, ++number)
-    } else if (display === "side_by_side" && !inline) {
-      sideBySide(input, group, result)
-    } else if (element && inline) {
-      element.append(input.createElement("br"), result)
-    } else {
-      group.parentNode!.insertBefore(result, group.nextSibling)
-      if (inline) result.before(" (")
-      if (inline) result.after(")")
-    }
-  }
-  const subtitleText = separateTitle ? linkedTitle : title
-  if (subtitleText.trim() && subtitleText !== (separateTitle || article.title)) {
-    const subtitle = input.createElement("p")
-    subtitle.className = "dala-translation"
-    subtitle.lang = language
-    subtitle.textContent = subtitleText
-    input.body.prepend(subtitle)
-  }
-  return { ...article, html: input.body.innerHTML }
+  const result = await translateTexts([...titles, ...originals], options, signal)
+  sources.forEach((source, index) => {
+    const translation = plain(result[titles.length + index])
+    if (translation && translation !== originals[index]) placeTranslation(input, source, translation, lang)
+  })
+  const heading = plain(result[titles.length - 1])
+  const titleTranslation = heading && heading !== titles.at(-1) ? { text: heading, language: lang } : undefined
+  return { ...article, ...(titleTranslation && { titleTranslation }), html: input.body.innerHTML }
 }
 
 export async function testTranslation(options: TranslationOptions, signal?: AbortSignal) {

@@ -15,7 +15,8 @@ import { bookmarklet, receive } from './bookmarklet.ts'
 import { discoverFeedLinks, extractWithContent } from './content.ts'
 import { printBook } from './output.ts'
 import { optionsForm } from './options.ts'
-import { summarize, translate } from './translate.ts'
+import { inLayout } from './bilingual.ts'
+import { summarize, translate, type TranslationDisplay } from './translate.ts'
 import { relay, type RelayError } from "./relay.ts"
 import { extensionNetwork } from "./extension-network.ts"
 import type { Capture, Article } from './types.ts'
@@ -190,7 +191,7 @@ function render() {
     const row=document.createElement('li')
     const title=document.createElement('span')
     title.textContent=book.title
-    row.append(title,action('Read',()=>openBook(book)),action('Save EPUB',async()=>download(book.bytes,book.title+'.epub')),action('Remove',async()=>{
+    row.append(title,action('Read',()=>openBook(book)),action('Save EPUB',()=>saveBook(book)),action('Remove',async()=>{
       await records('books',book.id).catch(e=>{ if(persistent) throw e })
       books=books.filter(b=>b!==book)
       render()
@@ -244,14 +245,17 @@ function showMade(book:Book) {
   panel.querySelector('h2')!.textContent='Your book is ready'
   const buttons=document.createElement('div')
   buttons.className='row'
-  const saving=action('Save EPUB',async()=>download(book.bytes,book.title+'.epub'))
+  const saving=action('Save EPUB',()=>saveBook(book))
   saving.className=''
   buttons.append(saving,action('Read',()=>openBook(book)))
   panel.querySelector('.row')?.remove()
   panel.querySelector('h2')!.after(buttons)
 }
-async function save(title:string,bytes:ArrayBuffer) {
-  const book={title,bytes,id:crypto.randomUUID()}
+async function saveBook(book:Book) {
+  download(await inLayout(book.bytes,book.display),book.title+'.epub')
+}
+async function save(title:string,bytes:ArrayBuffer,display?:TranslationDisplay) {
+  const book:Book={title,bytes,id:crypto.randomUUID(),...(display && {display})}
   if(persistent) await records('books',book)
   books.unshift(book)
   render()
@@ -653,12 +657,16 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
   checkJob()
   if(job?.automatic) await checkpoint({...job,automatic:false})
   const pdf=options.outputFormat==='pdf'
-  if(pdf) await printBook(bytes,options.pdfPageSize)
+  // My books keeps every translation under its paragraph, which the reader can
+  // show any way; the file saved has the layout chosen.
+  const display=translateBook?options.translation.display:undefined
+  const file=pdf && display==='popup_footnote'?bytes:await inLayout(bytes,display)
+  if(pdf) await printBook(file,options.pdfPageSize)
   else if(hiddenJob) {
-    const url=URL.createObjectURL(new Blob([bytes],{type:'application/epub+zip'}))
+    const url=URL.createObjectURL(new Blob([file],{type:'application/epub+zip'}))
     const name=(title.replace(/[\\/:*?"<>|]/g,'_').replace(/^\.+/,'').slice(0,120)||'Dala')+'.epub'
     await host('save',{url,name})
-  } else if(!tapToSave) download(bytes,title+'.epub')
+  } else if(!tapToSave) download(file,title+'.epub')
   advance(1,1)
   for(const [index,{page,article}] of chapters.entries()){
     const row=queue.find(q=>q.url===page.url && q.added===page.added)
@@ -669,7 +677,7 @@ async function buildBook(pages:Queued[],original=false,job?:Draft) {
     if(persistent) await records('queue',row)
   }
   if(persistent) channel?.postMessage('queue')
-  await save(title,bytes)
+  await save(title,bytes,display)
   if(tapToSave && !pdf) showMade(books[0])
   status((pdf?'Choose Save as PDF in the print dialog.':'EPUB ready.')+(missing?' '+omission(missing)+'.':'')+
     (retryPages.length?' Skipped '+retryPages.length+' pages. Retry to make a separate book.':''))
@@ -742,7 +750,7 @@ reader.onload=()=>{
   if(close) close.onclick=()=>dialog.close()
   const save=reader.contentDocument?.getElementById('download-reader')
   const book=reading
-  if(save && book) save.onclick=()=>download(book.bytes,book.title+'.epub')
+  if(save && book) save.onclick=()=>void saveBook(book).catch(report)
 }
 dialog.onclose=()=>{
   reading=undefined
@@ -751,7 +759,7 @@ dialog.onclose=()=>{
 $('export').onclick=async()=>{
   if(!books.length) return status('No saved books yet.')
   const zip=new JSZip()
-  books.forEach((b,i)=>zip.file(i+'/'+b.title.replace(/[\\/]/g,'_')+'.epub',b.bytes))
+  for(const [i,b] of books.entries()) zip.file(i+'/'+b.title.replace(/[\\/]/g,'_')+'.epub',await inLayout(b.bytes,b.display))
   download(await zip.generateAsync({type:'arraybuffer'}),'dala-library.zip')
 }
 $('add').onclick=()=>queueAction(()=>addLinks())

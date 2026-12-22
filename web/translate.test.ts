@@ -148,38 +148,42 @@ test("explicit fallback uses the selected source language and enforces the gloss
   assert.equal(request.mock.callCount(), 2)
 })
 
-test("bilingual modes preserve comments, paragraph links and in-book note targets", async t => {
+test("beside the original, whole passages are translated and marked for the reader", async t => {
   isolatedDom(t)
+  const seen: string[] = []
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    const { items } = JSON.parse(JSON.parse(init.body as string).messages[1].content)
+    seen.push(...items)
+    return Response.json({ choices: [{ message: { content: JSON.stringify(items.map((item: string) => "es:" + item)) } }] })
+  })
   const original = {
     ...article,
-    html: '<p>Hello <a href="/somewhere">reader</a></p><figure><figcaption>Caption</figcaption></figure>' +
-      '<section class="comments"><h2>Comments</h2><p>Discussion</p></section>',
+    html: '<p>Hello <a href="/somewhere">reader</a>, <b>again</b></p><ul><li>One <i>item</i></li></ul>' +
+      '<div>Loose text<p>Inner</p>after <a href="/b">it</a></div><p>Line one<br><br>Line two</p><p><code>x()</code></p>' +
+      '<section class="comments"><h2>Comments</h2><ol><li><div class="comment-header">pat 3 hours ago <span class="nav-bar">↑</span></div><div>Reply <i>text</i><ol><li><div>Nested</div></li></ol></div></li></ol></section>',
   }
-  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
-    const payload = JSON.parse(JSON.parse(init.body as string).messages[1].content)
-    assert.deepEqual(payload.items, ["News", "Hello", "reader"])
-    return Response.json({ choices: [{ message: { content: '["Noticias","Hola","lectora"]' } }] })
-  })
-  const options = { ...settings, provider: "Local", scope: "article" as const }
+  const options = { ...settings, language: "Spanish", provider: "Local" }
   for (const display of ["side_by_side", "underneath", "popup_footnote"] as const) {
+    seen.length = 0
     const result = await translate(original, { ...options, display })
-    const document = new DOMParser().parseFromString(result.html, "text/html")
+    assert.deepEqual(seen, ["News", "Hello reader, again", "One item", "Loose text", "Inner", "after it",
+      "Line one", "Line two", "Reply text", "Nested"])
     assert.equal(result.title, "News")
-    assert.equal(document.querySelector(".comments > h2")?.textContent, "Comments")
-    assert.equal(document.querySelector("figcaption")?.textContent, "Caption")
-    assert.equal(document.querySelector("a[href='/somewhere']")?.textContent, "reader")
-    if (display === "side_by_side") {
-      assert.equal(document.querySelector("table td:nth-child(2) a")?.textContent, "lectora")
-    } else if (display === "underneath") {
-      assert.equal(document.querySelector(".dala-translation a")?.textContent, "lectora")
-    } else {
-      const ref = document.querySelector('a[role="doc-noteref"]')!
-      const note = document.querySelector(ref.getAttribute("href")!)!
-      assert.equal(note.getAttribute("epub:type"), "footnote")
-      assert.match(note.textContent!, /Hola lectora/)
-      assert.equal(note.querySelector("a")?.getAttribute("href"), "#" + ref.id)
-    }
+    assert.deepEqual(result.titleTranslation, { text: "es:News", language: "es" })
+    const doc = new DOMParser().parseFromString(result.html, "text/html")
+    const first = doc.querySelector("p")!
+    assert.equal(first.textContent, "Hello reader, again")
+    assert.equal(first.nextElementSibling?.className, "bitextual-inline-translation bitextual-machine-translation")
+    assert.equal(first.nextElementSibling?.textContent, "es:Hello reader, again")
+    assert.equal(first.nextElementSibling?.getAttribute("lang"), "es")
+    assert.equal(doc.querySelector("li > .bitextual-inline-in")?.textContent, "es:One item")
+    assert.equal(doc.querySelector(".comments > h2")?.textContent, "Comments")
+    assert.equal(doc.querySelector(".comment-header")?.textContent, "pat 3 hours ago ↑")
+    assert.equal(doc.querySelectorAll(".bitextual-inline-translation").length, 9)
   }
+  seen.length = 0
+  await translate(original, { ...options, display: "underneath", scope: "article" })
+  assert.equal(seen.includes("Nested"), false)
 })
 
 test("the optional cache is reused and can be cleared", async t => {

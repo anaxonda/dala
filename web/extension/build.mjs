@@ -1,6 +1,7 @@
-import {cp, mkdir, readFile, rm, writeFile} from "node:fs/promises";
-import {fileURLToPath} from "node:url";
+import {access, cp, mkdir, readFile, rm, writeFile} from "node:fs/promises";
+import {fileURLToPath, pathToFileURL} from "node:url";
 import {build} from "esbuild";
+import JSZip from "jszip";
 import {execFileSync} from "node:child_process";
 import {testIcon} from "./test-icon.mjs";
 
@@ -13,6 +14,11 @@ const shared = new URL("./", import.meta.url);
 const chrome = new URL("../extension_chrome/", web);
 const firefox = new URL("../firefox_extension/", web);
 const site = new URL("build/site/", web);
+// epub-tools' built site becomes the extension's "Reading queue & books" page.
+// Without it the older page is used.
+const tools = process.env.EPUB_TOOLS_DIST ? pathToFileURL(process.env.EPUB_TOOLS_DIST+"/") : new URL("../../epub-tools/dist/", web);
+const withTools = await access(new URL("index.html", tools)).then(() => true, () => false);
+if (!withTools) console.warn(`No epub-tools build in ${fileURLToPath(tools)}: "Reading queue & books" opens the older page.`);
 
 const sharedFiles = ["launch.html", "launch.js", "launch.css"];
 const commonLegacyFiles = [
@@ -21,6 +27,14 @@ const commonLegacyFiles = [
 ];
 
 await Promise.all(["index.html", "app.js", "style.css", "bitextual.js", "reader.js"].map(file => readFile(new URL(file, site))));
+
+async function sampleBook() {
+    const epub = new JSZip();
+    epub.file("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>');
+    epub.file("book.opf", '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reader</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>');
+    epub.file("c.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>A short book.</p></body></html>');
+    return epub.generateAsync({type: "uint8array"});
+}
 
 function replaceRequired(source, original, replacement) {
     if (!source.includes(original)) throw new Error(`Legacy extension entry point changed: ${original}`);
@@ -149,6 +163,7 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
         build({
             entryPoints: [fileURLToPath(new URL("background.js", shared))],
             outfile: fileURLToPath(new URL("engine-bridge.js", output)),
+            define: {__TOOLS__: String(withTools)},
             bundle: true, format: "iife", target: "es2022", minify: true
         }),
         build({
@@ -178,6 +193,18 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
         writeFile(new URL("popup.js", output), popupScript)
     ]);
 
+    if (withTools) {
+        await cp(tools, new URL("tools/", output), {recursive: true, filter: source => !/\.(?:map|nojekyll)$/.test(source)});
+        // An extension page can't run the reader's inline script: it's a file here.
+        const {readerHtml} = await import(new URL("vendor/bitextual/bitextual.js", tools).href);
+        const scripts = [...(await readerHtml(await sampleBook(), {resizeImage: false})).matchAll(/<script>([\s\S]*?)<\/script>/g)];
+        if (scripts.length !== 1) throw new Error("Expected one script in the reader");
+        await writeFile(new URL("tools/reader.js", output), scripts[0][1]);
+        const index = new URL("tools/index.html", output);
+        await writeFile(index, (await readFile(index, "utf8")).replaceAll(" https://challenges.cloudflare.com", "")
+            .replace(/connect-src[^;"]*/, "connect-src 'self' http: https:"));
+    }
+
     const legacyBackground = await readFile(new URL("background.js", source), "utf8");
     await writeFile(new URL("background.js", output), replaceRequired(
         legacyBackground,
@@ -197,6 +224,11 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
         if (name === "firefox") manifest.browser_specific_settings.gecko.id = "dala-browser-engine@anaxonda.github.io";
         // Unpacked Chromium assigns its own ID from the separate directory.
         await writeFile(new URL("icon.png", output), testIcon());
+    }
+    // The sentence matcher (epub-tools) is WebAssembly.
+    if (withTools) {
+        const policy = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'";
+        manifest.content_security_policy = manifest.manifest_version === 3 ? {extension_pages: policy} : policy;
     }
     manifest.description = "Save and bundle web articles as EPUBs.";
     (manifest.action || manifest.browser_action).default_popup = "popup.html";

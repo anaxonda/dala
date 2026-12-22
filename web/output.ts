@@ -1,3 +1,4 @@
+import { translationCss } from "./bilingual.ts"
 import JSZip from "jszip"
 import { escapeHtml } from "./drivers/shared.ts"
 import { imageForPrint } from "./media.ts"
@@ -42,8 +43,8 @@ function bookPrintCss(size: PdfPageSize, title: string): string {
     .comments ol ol { border-left: 1px solid #aaa; }
     .nav-btn { min-width: 1.4em; display: inline-block; text-align: center; }
     .nav-btn.ghost { visibility: hidden; }
-    .dala-translation-pair td { width: 50%; vertical-align: top; }
-    .dala-translation { font-style: italic; }
+    ${translationCss}
+    p.bitextual-inline-translation { break-before: avoid; }
   `
 }
 

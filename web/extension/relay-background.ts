@@ -4,6 +4,8 @@ import { relayEligible } from "../relay.ts"
 
 const api = (globalThis as any).browser?.runtime?.connect ? (globalThis as any).browser : (globalThis as any).chrome
 const app = new URL(api.runtime.getURL("app/index.html"))
+// the job page, and epub-tools as "Reading queue & books"
+const pages = [app.pathname, new URL(api.runtime.getURL("tools/index.html")).pathname]
 
 async function wait(ms: number, signal: AbortSignal) {
   await new Promise<void>((resolve, reject) => {
@@ -54,7 +56,7 @@ async function readPublisher(target: URL, signal: AbortSignal, existingOnly = fa
 api.runtime.onConnect.addListener((client: any) => {
   if (client.name !== relayPort || client.sender?.id !== api.runtime.id || !client.sender?.url) return
   const sender = new URL(client.sender.url)
-  if (sender.protocol !== app.protocol || sender.host !== app.host || sender.pathname !== app.pathname) return
+  if (sender.protocol !== app.protocol || sender.host !== app.host || !pages.includes(sender.pathname)) return
   const controller = new AbortController()
   const signal = controller.signal
   let helperTab: number | undefined
