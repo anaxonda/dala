@@ -195,6 +195,9 @@ for (const [name, source] of [["chromium", chrome], ["firefox", firefox]]) {
 
     if (withTools) {
         await cp(tools, new URL("tools/", output), {recursive: true, filter: source => !/\.(?:map|nojekyll)$/.test(source)});
+        // The reader's free voices: an extension may only run its own engine, so it comes along (the voices download when chosen).
+        const speech = process.env.BITEXTUAL_SPEECH ? pathToFileURL(process.env.BITEXTUAL_SPEECH+"/") : new URL("../../bilingual/bitextual/packages/web/dist/lib/speech/", web);
+        await cp(speech, new URL("tools/speech/", output), {recursive: true}).catch(() => console.warn(`No voice engine in ${fileURLToPath(speech)}: free voices won't work in the extension.`));
         // An extension page can't run the reader's inline script: it's a file here.
         const {readerHtml} = await import(new URL("vendor/bitextual/bitextual.js", tools).href);
         const scripts = [...(await readerHtml(await sampleBook(), {resizeImage: false})).matchAll(/<script>([\s\S]*?)<\/script>/g)];
