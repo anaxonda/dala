@@ -160,7 +160,7 @@ export async function relay(request, env) {
     for(;;){
       if(snapshot && (u.origin!=='https://web.archive.org' || !/^\/web\/\d{14}id_\//.test(u.pathname))) fail(502,'archive redirect')
       await checkDNS(u.hostname)
-      const r=await send(u.href,{headers:{'User-Agent':agent, Accept:'text/html, application/xhtml+xml, application/pdf, image/*'}})
+      const r=await send(u.href,{headers:{'User-Agent':agent, Accept:'text/html, application/xhtml+xml, application/pdf, application/json, image/*'}})
       if([301,302,303,307,308].includes(r.status)){
         await r.body?.cancel()
         if(++redirects>5 || !r.headers.has('location')) fail(502,'redirect')
@@ -174,7 +174,9 @@ export async function relay(request, env) {
       const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()
       const image=/^image\/[\w.+-]+$/.test(type)
       const pdf=type==='application/pdf'
-      if(!image && !pdf && type!=='text/html' && type!=='application/xhtml+xml') fail(415,'type')
+      // a Substack post's public comments are the only data passed on
+      const comments=type==='application/json' && !snapshot && /^\/api\/v1\/posts?\/\d+\/comments$/.test(u.pathname)
+      if(!image && !pdf && !comments && type!=='text/html' && type!=='application/xhtml+xml') fail(415,'type')
       const bytes=await limited(r,image||pdf?10000000:5000000)
       if(pdf && !new TextDecoder().decode(bytes.subarray(0,1024)).startsWith('%PDF-')) fail(415,'type')
       if(!image && !pdf && challenged(bytes)) return null

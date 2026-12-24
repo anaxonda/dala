@@ -99,6 +99,11 @@ test('GET only, origin check, rate limiter, signed sessions, verification, redir
   assert.equal(hits,6)
   reply=()=>Response.json({a:'no'})
   assert.equal((await run()).status,415)
+  // data: only the public comments of a Substack post
+  const commentsPath=p=>relay(req('?url='+encodeURIComponent('https://example.com'+p),token),env)
+  assert.equal((await commentsPath('/api/v1/post/42/comments?limit=50')).status,200)
+  assert.equal((await commentsPath('/api/v1/post/42/comments/more')).status,415)
+  assert.equal((await commentsPath('/api/v1/me')).status,415)
   reply=()=>new Response('<html>',{headers:{'Content-Type':'application/pdf'}})
   assert.equal((await run()).status,415)
   reply=()=>new Response('%PDF-1.7',{headers:{'Content-Type':'application/pdf'}})

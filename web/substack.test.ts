@@ -139,3 +139,19 @@ test("keeps the article capture when a Substack discussion exceeds the extension
     Object.assign(globalThis, previous)
   }
 })
+
+test("reads a post's comments from the page's own data, with one request", async () => {
+  const data = { post: { id: 42, title: "A field report", body_html: "<p>From the page's data.</p>" } }
+  const html = `<html><head><title>A field report</title><script nonce="n" type="application/json" id="preloads-json">${
+    JSON.stringify(data).replaceAll("</", "<\\/")}</script></head><body><article>${header}
+    <div class="dt-post-body"><div class="body markup"><p>Rendered post.</p></div></div></article></body></html>`
+  const asked: string[] = []
+  const article = await extract({ url, html }, async address => {
+    asked.push(new URL(address).pathname)
+    return new Response(JSON.stringify({ comments: [
+      { name: "Ann", body: "First!", children: [{ name: "Bo", body: "A reply." }] },
+    ] }), { headers: { "Content-Type": "application/json" } })
+  })
+  assert.deepEqual(asked.filter(path => path.includes("/api/")), ["/api/v1/post/42/comments"])
+  assert.match(article.html, /Substack Comments[\s\S]*Ann[\s\S]*First![\s\S]*Bo[\s\S]*A reply\./)
+})

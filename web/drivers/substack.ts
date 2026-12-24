@@ -21,6 +21,10 @@ interface SubstackComment {
 type CommentPage = SubstackComment[] | { comments?: SubstackComment[]; has_more?: boolean }
 
 function preloadedPost(capture: Capture): SubstackPost | undefined {
+  // since December 2026 the page's data is a JSON script of its own; before, a string in a script
+  const script = capture.html?.match(/<script\b[^>]*\bid=["']?preloads-json\b[^>]*>([\s\S]*?)<\/script>/i)
+  const own = parseJson<{ post?: SubstackPost }>(script?.[1])?.post
+  if (own) return own
   const match = capture.html?.match(/window\._preloads\s*=\s*JSON\.parse\(\s*("(?:[^"\\]|\\[\s\S])*")\s*\)/)
   const payload = parseJson<string>(match?.[1])
   return typeof payload === "string" ? parseJson<{ post?: SubstackPost }>(payload)?.post : undefined
@@ -79,7 +83,7 @@ export async function extractSubstack(
   // Custom domains can expose the complete post but no API metadata.
   // Retain rendered section headings and avoid a redundant cross-site request.
   const rendered = doc?.querySelector(".dt-post-body .body.markup")
-  if (slug && (!rendered || post || meta(doc, "substack:post_id"))) {
+  if (slug && !post?.body_html && (!rendered || post || meta(doc, "substack:post_id"))) {
     post = await readJson<SubstackPost>(capture, `${source.origin}${apiPath}`, fetcher,
       url => (url.origin === source.origin || hostMatches(url.hostname, "substack.com")) &&
         url.pathname === apiPath) ?? post
@@ -91,8 +95,8 @@ export async function extractSubstack(
   const id = String(post?.id || meta(doc, "substack:post_id") || "")
   const comments: SubstackComment[] = []
   if (!noComments && /^\d+$/.test(id)) {
-    const path = `/api/v1/posts/${id}/comments`
-    const alternate = `/api/v1/post/${id}/comments`
+    const path = `/api/v1/post/${id}/comments`
+    const alternate = `/api/v1/posts/${id}/comments`
     const publication = post?.publication?.subdomain
     const origins = [source.origin]
     if (publication && /^[a-z\d-]+$/i.test(publication)) origins.push(`https://${publication}.substack.com`)
